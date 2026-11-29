@@ -23,12 +23,20 @@ public class FollowCamera : MonoBehaviour
     [SerializeField] private float fovBoost = 12f;
     [SerializeField] private float speedForMaxFov = 40f; // m/s (about 144 km/h)
 
+    [Header("Hood view")]
+    [Tooltip("The positioned hood camera. If empty, use Camera (2) in this scene.")]
+    [SerializeField] private Camera hoodCamera;
+    [SerializeField] private KeyCode switchViewKey = KeyCode.C;
+
     private Camera cam;
+    private bool hoodView;
+    private float chaseNearClip;
+    private float chaseFov;
     private float currentYaw;
     private Vector3 lastTargetPosition;
     private float smoothedSpeed;
 
-    private void Start()
+    private void Awake()
     {
         cam = GetComponent<Camera>();
 
@@ -39,12 +47,50 @@ public class FollowCamera : MonoBehaviour
             return;
         }
 
-        SnapToTarget();
+        if (hoodCamera == null)
+        {
+            foreach (Camera candidate in FindObjectsByType<Camera>(FindObjectsInactive.Include))
+            {
+                if (candidate != cam && candidate.gameObject.scene == gameObject.scene &&
+                    string.Equals(candidate.name.Replace(" ", ""), "Camera(2)", System.StringComparison.OrdinalIgnoreCase))
+                {
+                    hoodCamera = candidate;
+                    break;
+                }
+            }
+        }
+
+        if (hoodCamera != null && hoodCamera != cam)
+        {
+            // Keep rendering through the gameplay camera so its HUD, display and effects follow both views.
+            if (!hoodCamera.transform.IsChildOf(target))
+                hoodCamera.transform.SetParent(target, true);
+            hoodCamera.enabled = false;
+            if (hoodCamera.TryGetComponent(out FollowCamera duplicateFollow) && duplicateFollow != this)
+                duplicateFollow.enabled = false;
+            if (hoodCamera.TryGetComponent(out AudioListener hoodListener) && hoodListener.isActiveAndEnabled)
+            {
+                foreach (AudioListener listener in FindObjectsByType<AudioListener>())
+                    if (listener != hoodListener && listener.isActiveAndEnabled)
+                    {
+                        hoodListener.enabled = false;
+                        break;
+                    }
+            }
+        }
     }
+
+    private void Start() => SnapToTarget();
 
     public void SnapToTarget()
     {
         if (target == null) return;
+        if (hoodView && hoodCamera != null)
+        {
+            transform.SetPositionAndRotation(hoodCamera.transform.position, hoodCamera.transform.rotation);
+            return;
+        }
+
         currentYaw = target.eulerAngles.y;
         lastTargetPosition = target.position;
         smoothedSpeed = 0f;
@@ -54,8 +100,38 @@ public class FollowCamera : MonoBehaviour
         transform.LookAt(target.position + Vector3.up * lookHeight);
     }
 
+    private void Update()
+    {
+        if (hoodCamera != null && hoodCamera != cam && Input.GetKeyDown(switchViewKey))
+            ToggleView();
+    }
+
+    private void ToggleView()
+    {
+        hoodView = !hoodView;
+        if (hoodView)
+        {
+            chaseNearClip = cam.nearClipPlane;
+            chaseFov = cam.fieldOfView;
+            cam.nearClipPlane = hoodCamera.nearClipPlane;
+            cam.fieldOfView = hoodCamera.fieldOfView;
+        }
+        else
+        {
+            cam.nearClipPlane = chaseNearClip;
+            cam.fieldOfView = chaseFov;
+        }
+        SnapToTarget();
+    }
+
     private void LateUpdate()
     {
+        if (hoodView && hoodCamera != null)
+        {
+            SnapToTarget();
+            return;
+        }
+
         float dt = Time.deltaTime;
         if (dt <= 0f) return;
 
