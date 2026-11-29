@@ -379,6 +379,7 @@ public class WhellContoll : MonoBehaviour
 
     private bool reverseSelected;
     private float tractionCut;
+    private bool reengagingAfterUpshift;
     private float launchWheelTorque;
     private float engineOmega = EngineIdleRpm * RpmToRad;
     private float clutchEngagement, clutchTravel = 1f, filteredWheelRpm;
@@ -907,8 +908,10 @@ public class WhellContoll : MonoBehaviour
 
     private void BeginShift(int gear)
     {
+        reengagingAfterUpshift = Gear > 0 && gear > Gear;
         selectedGear = gear;
-        shiftTimeRemaining = shiftDuration;
+        // Start clutch take-up during the last quarter of the upshift to preserve acceleration.
+        shiftTimeRemaining = reengagingAfterUpshift ? shiftDuration * 0.75f : shiftDuration;
         clutchEngagement = 0f;
     }
 
@@ -988,6 +991,9 @@ public class WhellContoll : MonoBehaviour
                     ? Mathf.InverseLerp(reverseSpeedKmh, reverseSpeedKmh - 4f, -ForwardSpeedKmh)
                     : 1f;
                 throttle = appliedThrottle * (1f - tractionCut) * reverseCut;
+                // Restore power as the clutch bites so the unloaded engine cannot flare.
+                if (reengagingAfterUpshift)
+                    throttle *= clutchEngagement;
                 if (Gear <= 1 && handbrakePedal < 0.22f)
                     throttle = ModulateLaunchThrottle(throttle, rpm, ratio);
             }
@@ -1036,6 +1042,9 @@ public class WhellContoll : MonoBehaviour
 
         engineOmega = Mathf.Clamp(freeOmega - clutchTorque * dt / EngineInertia,
             EngineIdleRpm * 0.6f * RpmToRad, EngineLimitRpm * RpmToRad);
+
+        if (!IsShifting && (clutchEngagement >= 1f || clutchOpen || shiftCooldown <= 0f))
+            reengagingAfterUpshift = false;
 
         // Start the shift within the physics step that crosses the threshold.
         if (automaticShifting && !IsShifting && Gear > 0 && Gear < ForwardRatios.Length &&
@@ -1311,6 +1320,7 @@ public class WhellContoll : MonoBehaviour
         Gear = selectedGear = 1;
         queuedShift = 0;
         filteredWheelRpm = 0f;
+        reengagingAfterUpshift = false;
         launchWheelTorque = 0f;
         shiftTimeRemaining = shiftCooldown = manualShiftHold = 0f;
         limiterActive = false;
