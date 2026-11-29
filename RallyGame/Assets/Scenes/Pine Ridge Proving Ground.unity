@@ -24590,6 +24590,16 @@ MonoBehaviour:
   - {fileID: 1782026079}
   - {fileID: 950431845}
   - {fileID: 2043568097}
+  road: {fileID: 1270847784}
+  wheels:
+  - {fileID: 593433800}
+  - {fileID: 520477245}
+  - {fileID: 1240029987}
+  - {fileID: 181805620}
+  penaltyText: {fileID: 406090340}
+  bestText: {fileID: 1962697013}
+  allowStageRestart: 0
+  paceNotes: {fileID: 1140898631}
 --- !u!1 &1027887881
 GameObject:
   m_ObjectHideFlags: 0
@@ -32277,7 +32287,6 @@ GameObject:
   - component: {fileID: 1394237295}
   - component: {fileID: 1394237298}
   - component: {fileID: 1394237297}
-  - component: {fileID: 1394237296}
   m_Layer: 5
   m_Name: BestTime
   m_TagString: Untagged
@@ -32304,20 +32313,6 @@ RectTransform:
   m_AnchoredPosition: {x: -20.6, y: -8.2}
   m_SizeDelta: {x: 194, y: 50}
   m_Pivot: {x: 0.5, y: 0.5}
---- !u!114 &1394237296
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1394237294}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 464a6554d0394cf4c88a172eddbb955d, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::StopwatchTimer
-  timerText: {fileID: 406090340}
-  startOnAwake: 1
 --- !u!114 &1394237297
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -41258,7 +41253,6 @@ GameObject:
   - component: {fileID: 1910243236}
   - component: {fileID: 1910243239}
   - component: {fileID: 1910243238}
-  - component: {fileID: 1910243237}
   m_Layer: 5
   m_Name: BestTime
   m_TagString: Untagged
@@ -41285,20 +41279,6 @@ RectTransform:
   m_AnchoredPosition: {x: -20, y: -8.2}
   m_SizeDelta: {x: 194, y: 50}
   m_Pivot: {x: 0.5, y: 0.5}
---- !u!114 &1910243237
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1910243235}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 464a6554d0394cf4c88a172eddbb955d, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::StopwatchTimer
-  timerText: {fileID: 1962697013}
-  startOnAwake: 1
 --- !u!114 &1910243238
 MonoBehaviour:
   m_ObjectHideFlags: 0

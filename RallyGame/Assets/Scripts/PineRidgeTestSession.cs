@@ -80,7 +80,7 @@ public sealed class PineRidgeTestSession : MonoBehaviour
     {
         if (station >= 0 && stations[station].timedRally && rallyClock != null)
         {
-            if (rallyClock.MissedCheckpoint) return "Missed a checkpoint. Press T to retry.";
+            if (rallyClock.MissedCheckpoint) return "DNF   T to retry";
             if (rallyClock.Finished)
             {
                 string best = rallyClock.BestSeconds.HasValue ? $"   Best {rallyClock.BestSeconds.Value:F2} s" : "";

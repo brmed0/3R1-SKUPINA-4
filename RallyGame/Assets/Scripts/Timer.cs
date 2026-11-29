@@ -12,7 +12,7 @@ public class StopwatchTimer : MonoBehaviour
 
     public float ElapsedSeconds => elapsedTime;
 
-    void Start()
+    void Awake()
     {
         running = startOnAwake;
         UpdateDisplay();
@@ -28,11 +28,26 @@ public class StopwatchTimer : MonoBehaviour
 
     void UpdateDisplay()
     {
+        SetMessage(FormatTime(elapsedTime));
+    }
+
+    public static string FormatTime(float elapsedTime)
+    {
         int minutes = (int)(elapsedTime / 60f);
         int seconds = (int)(elapsedTime % 60f);
         int milliseconds = (int)((elapsedTime * 1000f) % 1000f);
+        return string.Format("{0:00}:{1:00}:{2:000}", minutes, seconds, milliseconds);
+    }
 
-        timerText.text = string.Format("{0:00}:{1:00}:{2:000}", minutes, seconds, milliseconds);
+    public void SetMessage(string message)
+    {
+        if (timerText != null && timerText.text != message) timerText.text = message;
+    }
+
+    public void SetStageTime(float seconds)
+    {
+        elapsedTime = seconds;
+        UpdateDisplay();
     }
 
     public void StartTimer() { running = true; }
