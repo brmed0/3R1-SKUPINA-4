@@ -379,6 +379,7 @@ public class WhellContoll : MonoBehaviour
 
     private bool reverseSelected;
     private float tractionCut;
+    private float launchWheelTorque;
     private float engineOmega = EngineIdleRpm * RpmToRad;
     private float clutchEngagement, clutchTravel = 1f, filteredWheelRpm;
     private float shiftTimeRemaining, shiftCooldown, manualShiftHold;
@@ -1000,6 +1001,12 @@ public class WhellContoll : MonoBehaviour
         float coastTorque = (idleTorque - pumpingLoss) * (1f - throttle);
         float fullLoadTorque = engineTorqueCurve.Evaluate(rpm);
         float firingTorque = fullLoadTorque * throttle;
+        // Match the longer gearbox's high-speed pull, tapering the trim out before the shift.
+        if (Gear >= 5)
+        {
+            float torqueScale = Gear == 5 ? 0.91f : 0.98f;
+            firingTorque *= Mathf.Lerp(torqueScale, 1f, Mathf.InverseLerp(6700f, 7100f, rpm));
+        }
         float availableTorque = (EngineLimitRpm * RpmToRad - engineOmega) * EngineInertia / dt - coastTorque;
         // Fuel cut limits combustion. The wheels can still back-drive the crank.
         firingTorque = Mathf.Min(firingTorque, Mathf.Max(0f, availableTorque));
@@ -1039,7 +1046,16 @@ public class WhellContoll : MonoBehaviour
         }
         clutchTravel = 1f - clutchEngagement;
 
-        return clutchTorque * ratio * drivetrainEfficiency;
+        float wheelTorque = clutchTorque * ratio * drivetrainEfficiency;
+        if (Gear == 1 && appliedThrottle > 0f && !clutchOpen && !IsShifting)
+        {
+            // The short first gear amplifies alternating tire slip and grip on launch.
+            launchWheelTorque = Mathf.Lerp(launchWheelTorque, wheelTorque, 1f - Mathf.Exp(-dt / 0.04f));
+            float blend = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(30f, 43f, SpeedKmh));
+            return Mathf.Lerp(launchWheelTorque, wheelTorque, blend);
+        }
+        launchWheelTorque = 0f;
+        return wheelTorque;
     }
 
     private float ModulateLaunchThrottle(float request, float rpm, float ratio)
@@ -1058,7 +1074,8 @@ public class WhellContoll : MonoBehaviour
         float loadTorque = rearLoad * tireRadius * gripForward / (overall * drivetrainEfficiency);
         float tireSpeed = filteredWheelRpm * RpmToRad * tireRadius * Mathf.Sign(ratio);
         float spin = Mathf.InverseLerp(0.8f, 4f, tireSpeed - roadSpeed);
-        float tractionTorque = Mathf.Max(45f, loadTorque) * Mathf.Lerp(1.25f, 0.50f, spin);
+        float launchGrip = Gear == 1 ? 1.40f : 1.25f;
+        float tractionTorque = Mathf.Max(45f, loadTorque) * Mathf.Lerp(launchGrip, 0.50f, spin);
 
         float engineTorque = Mathf.Max(1f, engineTorqueCurve.Evaluate(rpm));
         float usableThrottle = Mathf.Clamp01(tractionTorque / engineTorque);
@@ -1294,6 +1311,7 @@ public class WhellContoll : MonoBehaviour
         Gear = selectedGear = 1;
         queuedShift = 0;
         filteredWheelRpm = 0f;
+        launchWheelTorque = 0f;
         shiftTimeRemaining = shiftCooldown = manualShiftHold = 0f;
         limiterActive = false;
         engineOmega = EngineIdleRpm * RpmToRad;
