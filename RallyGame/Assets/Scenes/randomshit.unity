@@ -1818,14 +1818,18 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::FollowCamera
   target: {fileID: 543450653283814194}
-  distance: 7
-  height: 3.9
-  lookHeight: 1
+  distance: 4.65
+  height: 2.15
+  lookHeight: 0.95
+  chaseLookAhead: 3.8
+  chaseFullFovKmh: 170
   positionSmoothing: 10
   rotationSmoothing: 3
   baseFov: 60
-  fovBoost: 10
-  speedForMaxFov: 25
+  fovBoost: 16
+  speedForMaxFov: 45
+  highSpeedPullback: 0.3
+  windLoop: {fileID: 8300000, guid: 997cbe3f99334e129828f04da104d53b, type: 3}
   hoodCamera: {fileID: 655800351}
   switchViewKey: 99
 --- !u!1 &113229278
@@ -15372,7 +15376,7 @@ Camera:
     y: 0
     width: 1
     height: 1
-  near clip plane: 0.3
+  near clip plane: 0.05
   far clip plane: 1000
   field of view: 60
   orthographic: 0
