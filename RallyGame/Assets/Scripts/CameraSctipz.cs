@@ -50,8 +50,8 @@ public class FollowCamera : MonoBehaviour
     private RallySpeedStreaks streaks;
     private Rigidbody vehicleBody;
     private Camera cam;
-    private enum View { Chase, Hood, Bumper, Roof, FarChase }
-    private View currentView;
+    private enum View { Normal, Chase, Hood, Bumper, Roof, FarChase }
+    private View currentView = View.Normal;
     private bool IsMounted => currentView == View.Hood || currentView == View.Bumper || currentView == View.Roof;
     private float chaseNearClip;
     private float chaseFov;
@@ -166,6 +166,12 @@ public class FollowCamera : MonoBehaviour
             return;
         }
 
+        if (currentView == View.Chase)
+        {
+            PlaceRigidChase();
+            return;
+        }
+
         currentYaw = target.eulerAngles.y;
 
         // Start right behind the car instead of flying in from wherever the camera was.
@@ -273,6 +279,15 @@ public class FollowCamera : MonoBehaviour
             return;
         }
 
+        float targetFov = baseFov + fovBoost * (lensFraction + 0.15f * accelerationLoad);
+        cam.fieldOfView = Mathf.Lerp(cam.fieldOfView, targetFov, 1f - Mathf.Exp(-4f * dt));
+
+        if (currentView == View.Chase)
+        {
+            PlaceRigidChase();
+            return;
+        }
+
         float heading = target.eulerAngles.y;
         if (vehicleBody != null)
         {
@@ -301,15 +316,19 @@ public class FollowCamera : MonoBehaviour
         sightline = Vector3.Lerp(sightline, direction * lead, 1f - Mathf.Exp(-4f * dt));
         transform.LookAt(anchor + Vector3.up * lookHeight + sightline, Vector3.up);
 
-        float targetFov = baseFov + fovBoost * (lensFraction + 0.15f * accelerationLoad);
-        cam.fieldOfView = Mathf.Lerp(cam.fieldOfView, targetFov, 1f - Mathf.Exp(-4f * dt));
-
         // Apply vibration to this frame's clean mount pose so it cannot drift.
         float phase = Time.time * 12f;
         float pitch = 2f * Mathf.PerlinNoise(phase, 1.7f) - 1f;
         float yaw = 2f * Mathf.PerlinNoise(3.1f, phase * 0.72f) - 1f;
         float shake = vibrationDegrees * intensity * 0.45f;
         transform.Rotate(new Vector3(pitch, yaw * 0.55f, 0f) * shake);
+    }
+
+    private void PlaceRigidChase()
+    {
+        // Follow the chassis heading and the slope immediately, keeping the horizon level.
+        transform.position = target.position - target.forward * distance + Vector3.up * height;
+        transform.LookAt(target.position + Vector3.up * lookHeight, Vector3.up);
     }
 
     private Vector3 GetChaseOffset(float pullback = 0f)
