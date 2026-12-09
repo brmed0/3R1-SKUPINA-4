@@ -184,22 +184,43 @@ public class FollowCamera : MonoBehaviour
 
     private void Update()
     {
+        bool shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+        if (!shift)
+        {
+            for (int i = 0; i <= (int)View.FarChase; i++)
+            {
+                if (Input.GetKeyDown((KeyCode)((int)KeyCode.Alpha1 + i)) ||
+                    Input.GetKeyDown((KeyCode)((int)KeyCode.Keypad1 + i)))
+                {
+                    SelectView((View)i);
+                    return;
+                }
+            }
+        }
         if (Input.GetKeyDown(switchViewKey))
-            CycleView(Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift));
+            CycleView(shift);
     }
 
     private void CycleView(bool random)
     {
-        bool wasMounted = IsMounted;
+        View next = currentView;
         bool hasHood = hoodCamera != null && hoodCamera != cam;
         int viewCount = (int)View.FarChase + 1;
         int steps = random ? Random.Range(1, hasHood ? viewCount : viewCount - 1) : 1;
         for (int i = 0; i < steps; i++)
         {
-            currentView = (View)(((int)currentView + 1) % viewCount);
-            if (currentView == View.Hood && !hasHood) currentView = View.Bumper;
+            next = (View)(((int)next + 1) % viewCount);
+            if (next == View.Hood && !hasHood) next = View.Bumper;
         }
 
+        SelectView(next);
+    }
+
+    private void SelectView(View next)
+    {
+        if (next == currentView || (next == View.Hood && (hoodCamera == null || hoodCamera == cam))) return;
+        bool wasMounted = IsMounted;
+        currentView = next;
         if (!wasMounted && IsMounted)
         {
             chaseParent = transform.parent;

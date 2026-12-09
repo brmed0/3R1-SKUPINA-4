@@ -43,6 +43,7 @@ public sealed class PineRidgeTestSession : MonoBehaviour
     {
         if (Input.GetKeyDown(KeyCode.F6)) Restart(-1);
         if (Input.GetKeyDown(KeyCode.T)) Restart(station);
+        if (!Input.GetKey(KeyCode.LeftShift) && !Input.GetKey(KeyCode.RightShift)) return;
         for (int i = 0; i < Mathf.Min(stations.Length, 9); i++)
             if (Input.GetKeyDown((KeyCode)((int)KeyCode.Alpha1 + i)) ||
                 Input.GetKeyDown((KeyCode)((int)KeyCode.Keypad1 + i)))
@@ -170,7 +171,7 @@ public sealed class PineRidgeTestSession : MonoBehaviour
         }
         GUI.Label(new Rect(36,y+120,360,19), $"Peak {recordSpeed:F0} km/h    Slide {peakSlide:F0}°    Air {longestFlight:F2} s", detail);
         GUI.Label(new Rect(36,y+141,360,19), RunStatus(), detail);
-        GUI.Label(new Rect(36,y+169,357,20), "1–7  Select test     T  Repeat     F6  Hub", mini);
+        GUI.Label(new Rect(36,y+169,357,20), "Shift+1–7  Select test     T  Repeat     F6  Hub", mini);
         GUI.color = color;
         GUI.matrix = matrix;
     }
