@@ -46,13 +46,36 @@ public class FollowCamera : MonoBehaviour
     [Tooltip("Cycle views. Hold Shift to choose a different view at random.")]
     [SerializeField] private KeyCode switchViewKey = KeyCode.C;
 
+    [Header("Interior view")]
+    [Tooltip("Optional. Leave empty to use the driver-eye settings below (or a camera named Interior if one exists).")]
+    [SerializeField] private Camera interiorCamera;
+    [Tooltip("Driver's eye position in car-local metres: x = left/right, y = up, z = forward.")]
+    [SerializeField] private Vector3 interiorPosition = new Vector3(-0.35f, 1.15f, 0.2f);
+    [Tooltip("Look direction in degrees: x = pitch (down is positive), y = turn.")]
+    [SerializeField] private Vector3 interiorRotation = Vector3.zero;
+    [SerializeField, Range(40f, 100f)] private float interiorFov = 70f;
+
+    [Header("Interior look-around (hold right mouse button)")]
+    [Tooltip("How far you can turn your head left and right, in degrees.")]
+    [SerializeField, Range(0f, 180f)] private float interiorMaxYaw = 90f;
+    [Tooltip("How far you can look up and down, in degrees.")]
+    [SerializeField, Range(0f, 90f)] private float interiorMaxPitch = 40f;
+    [Tooltip("Degrees of head turn per mouse movement.")]
+    [SerializeField, Min(0f)] private float lookSensitivity = 3f;
+    [Tooltip("How fast the view eases back to centre after releasing the button.")]
+    [SerializeField, Min(0f)] private float lookReturnSpeed = 8f;
+    private float lookYaw;
+    private float lookPitch;
+    private bool lookingAround;
+    private CursorLockMode cursorBeforeLook;
+
     [SerializeField, Range(0f, 1f)] private float speedStreakStrength = 0.85f;
     private RallySpeedStreaks streaks;
     private Rigidbody vehicleBody;
     private Camera cam;
-    private enum View { Normal, Chase, Hood, Bumper, Roof, FarChase }
+    private enum View { Normal, Chase, Hood, Bumper, Roof, FarChase, Interior }
     private View currentView = View.Normal;
-    private bool IsMounted => currentView == View.Hood || currentView == View.Bumper || currentView == View.Roof;
+    private bool IsMounted => currentView == View.Hood || currentView == View.Bumper || currentView == View.Roof || currentView == View.Interior;
     private float chaseNearClip;
     private float chaseFov;
     private Transform chaseParent;
@@ -65,6 +88,20 @@ public class FollowCamera : MonoBehaviour
     private float previousSpeed;
     private float accelerationLoad;
     public float PeripheralBlur { get; private set; }
+
+    [Header("Interior zoom (mouse wheel)")]
+    [Tooltip("How much each scroll notch zooms. Higher = faster zoom.")]
+    [SerializeField, Min(0f)] private float zoomSpeed = 0.15f;
+    [Tooltip("Closest zoom. 2 = twice as close. Scrolling back out returns to the normal view.")]
+    [SerializeField, Min(1f)] private float maxZoom = 2.5f;
+    [Tooltip("How fast the zoom eases to its new level.")]
+    [SerializeField, Min(0f)] private float zoomSmoothing = 10f;
+    [Tooltip("On = you must hold the right mouse button to zoom, like the interior look-around. Off = the wheel zooms on its own.")]
+    [SerializeField] private bool zoomNeedsRightClick = true;
+    [Tooltip("On = the zoom pops back to normal when you let go of the right mouse button, like the interior look-around. Off = the zoom stays where you left it.")]
+    [SerializeField] private bool zoomReturnsOnRelease = true;
+    private float zoomTarget = 1f;
+    private float zoom = 1f;
 
     private void Awake()
     {
@@ -79,36 +116,41 @@ public class FollowCamera : MonoBehaviour
 
         vehicleBody = target.GetComponentInParent<Rigidbody>();
 
-        if (hoodCamera == null)
+        if (hoodCamera == null) hoodCamera = FindSceneCamera("Camera(2)");
+        if (interiorCamera == null) interiorCamera = FindSceneCamera("Interior");
+        SetUpMountCamera(hoodCamera);
+        SetUpMountCamera(interiorCamera);
+    }
+
+    private Camera FindSceneCamera(string nameWithoutSpaces)
+    {
+        foreach (Camera candidate in FindObjectsByType<Camera>(FindObjectsInactive.Include))
         {
-            foreach (Camera candidate in FindObjectsByType<Camera>(FindObjectsInactive.Include))
-            {
-                if (candidate != cam && candidate.gameObject.scene == gameObject.scene &&
-                    string.Equals(candidate.name.Replace(" ", ""), "Camera(2)", System.StringComparison.OrdinalIgnoreCase))
+            if (candidate != cam && candidate.gameObject.scene == gameObject.scene &&
+                string.Equals(candidate.name.Replace(" ", ""), nameWithoutSpaces, System.StringComparison.OrdinalIgnoreCase))
+                return candidate;
+        }
+        return null;
+    }
+
+    private void SetUpMountCamera(Camera mount)
+    {
+        if (mount == null || mount == cam) return;
+
+        // Keep rendering through the gameplay camera so its HUD, display and effects follow every view.
+        if (!mount.transform.IsChildOf(target))
+            mount.transform.SetParent(target, true);
+        mount.enabled = false;
+        if (mount.TryGetComponent(out FollowCamera duplicateFollow) && duplicateFollow != this)
+            duplicateFollow.enabled = false;
+        if (mount.TryGetComponent(out AudioListener mountListener) && mountListener.isActiveAndEnabled)
+        {
+            foreach (AudioListener listener in FindObjectsByType<AudioListener>())
+                if (listener != mountListener && listener.isActiveAndEnabled)
                 {
-                    hoodCamera = candidate;
+                    mountListener.enabled = false;
                     break;
                 }
-            }
-        }
-
-        if (hoodCamera != null && hoodCamera != cam)
-        {
-            // Keep rendering through the gameplay camera so its HUD, display and effects follow both views.
-            if (!hoodCamera.transform.IsChildOf(target))
-                hoodCamera.transform.SetParent(target, true);
-            hoodCamera.enabled = false;
-            if (hoodCamera.TryGetComponent(out FollowCamera duplicateFollow) && duplicateFollow != this)
-                duplicateFollow.enabled = false;
-            if (hoodCamera.TryGetComponent(out AudioListener hoodListener) && hoodListener.isActiveAndEnabled)
-            {
-                foreach (AudioListener listener in FindObjectsByType<AudioListener>())
-                    if (listener != hoodListener && listener.isActiveAndEnabled)
-                    {
-                        hoodListener.enabled = false;
-                        break;
-                    }
-            }
         }
     }
 
@@ -148,6 +190,11 @@ public class FollowCamera : MonoBehaviour
 
     private void OnDisable()
     {
+        if (lookingAround)
+        {
+            lookingAround = false;
+            Cursor.lockState = cursorBeforeLook;
+        }
         if (windSource != null) windSource.Stop();
         if (streaks != null) streaks.Advance(0f, 0f);
     }
@@ -184,10 +231,12 @@ public class FollowCamera : MonoBehaviour
 
     private void Update()
     {
+        UpdateInteriorLook(Time.deltaTime);
+        UpdateZoom(Time.deltaTime);
         bool shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
         if (!shift)
         {
-            for (int i = 0; i <= (int)View.FarChase; i++)
+            for (int i = 0; i <= (int)View.Interior; i++)
             {
                 if (Input.GetKeyDown((KeyCode)((int)KeyCode.Alpha1 + i)) ||
                     Input.GetKeyDown((KeyCode)((int)KeyCode.Keypad1 + i)))
@@ -201,12 +250,70 @@ public class FollowCamera : MonoBehaviour
             CycleView(shift);
     }
 
+    private void UpdateInteriorLook(float dt)
+    {
+        bool looking = currentView == View.Interior && Input.GetMouseButton(1);
+        if (looking != lookingAround)
+        {
+            lookingAround = looking;
+            if (looking)
+            {
+                cursorBeforeLook = Cursor.lockState;
+                Cursor.lockState = CursorLockMode.Locked;
+            }
+            else
+            {
+                Cursor.lockState = cursorBeforeLook;
+            }
+        }
+
+        if (looking)
+        {
+            lookYaw = Mathf.Clamp(lookYaw + Input.GetAxis("Mouse X") * lookSensitivity, -interiorMaxYaw, interiorMaxYaw);
+            lookPitch = Mathf.Clamp(lookPitch - Input.GetAxis("Mouse Y") * lookSensitivity, -interiorMaxPitch, interiorMaxPitch);
+        }
+        else
+        {
+            // Ease back to centre, and start centred whenever you re-enter the view.
+            float k = currentView == View.Interior ? 1f - Mathf.Exp(-lookReturnSpeed * dt) : 1f;
+            lookYaw = Mathf.Lerp(lookYaw, 0f, k);
+            lookPitch = Mathf.Lerp(lookPitch, 0f, k);
+        }
+    }
+
+    private void UpdateZoom(float dt)
+    {
+        // Zoom only exists in the interior view. Every other view is left exactly as it was.
+        if (currentView != View.Interior)
+        {
+            zoomTarget = 1f;
+            zoom = 1f;
+            return;
+        }
+
+        float scroll = Input.mouseScrollDelta.y;
+        if (scroll != 0f && (Input.GetMouseButton(1) || !zoomNeedsRightClick))
+            zoomTarget = Mathf.Clamp(zoomTarget * Mathf.Exp(scroll * zoomSpeed), 1f, maxZoom);
+        // Letting go of the right mouse button pops the zoom back, like the interior look-around.
+        if (zoomReturnsOnRelease && Input.GetMouseButtonUp(1))
+            zoomTarget = 1f;
+        zoom = Mathf.Lerp(zoom, zoomTarget, 1f - Mathf.Exp(-zoomSmoothing * dt));
+    }
+
+    // Narrows the lens by the zoom factor, so 2x really shows half the width. Interior view only.
+    private float ZoomedFov(float fov)
+    {
+        if (currentView != View.Interior || zoom <= 1.0001f) return fov;
+        return 2f * Mathf.Atan(Mathf.Tan(fov * 0.5f * Mathf.Deg2Rad) / zoom) * Mathf.Rad2Deg;
+    }
+
     private void CycleView(bool random)
     {
         View next = currentView;
         bool hasHood = hoodCamera != null && hoodCamera != cam;
-        int viewCount = (int)View.FarChase + 1;
-        int steps = random ? Random.Range(1, hasHood ? viewCount : viewCount - 1) : 1;
+        int viewCount = (int)View.Interior + 1;
+        int available = viewCount - (hasHood ? 0 : 1);
+        int steps = random ? Random.Range(1, available) : 1;
         for (int i = 0; i < steps; i++)
         {
             next = (View)(((int)next + 1) % viewCount);
@@ -239,11 +346,22 @@ public class FollowCamera : MonoBehaviour
 
     private void ApplyMount()
     {
-        if (currentView == View.Hood && hoodCamera != null)
+        Camera mountCam = currentView == View.Hood ? hoodCamera : currentView == View.Interior ? interiorCamera : null;
+        if (mountCam != null)
         {
-            transform.SetPositionAndRotation(hoodCamera.transform.position, hoodCamera.transform.rotation);
-            cam.fieldOfView = hoodCamera.fieldOfView;
-            cam.nearClipPlane = hoodCamera.nearClipPlane;
+            transform.SetPositionAndRotation(mountCam.transform.position, mountCam.transform.rotation);
+            if (currentView == View.Interior)
+                transform.rotation *= Quaternion.Euler(lookPitch, lookYaw, 0f);
+            cam.fieldOfView = mountCam.fieldOfView;
+            cam.nearClipPlane = mountCam.nearClipPlane;
+            return;
+        }
+
+        if (currentView == View.Interior)
+        {
+            transform.SetLocalPositionAndRotation(interiorPosition, Quaternion.Euler(interiorRotation) * Quaternion.Euler(lookPitch, lookYaw, 0f));
+            cam.nearClipPlane = 0.05f;
+            cam.fieldOfView = interiorFov;
             return;
         }
 
@@ -255,6 +373,26 @@ public class FollowCamera : MonoBehaviour
         cam.nearClipPlane = 0.05f;
         cam.fieldOfView = bumper ? 68f : 64f;
     }
+
+#if UNITY_EDITOR
+    // Frame the shot in the Scene view, then right-click this component's header and pick this entry.
+    [ContextMenu("Set Interior from Scene View")]
+    private void SetInteriorFromSceneView()
+    {
+        var sceneView = UnityEditor.SceneView.lastActiveSceneView;
+        if (sceneView == null || target == null)
+        {
+            Debug.LogWarning("[FollowCamera] Open a Scene view and assign the Target first.", this);
+            return;
+        }
+
+        UnityEditor.Undo.RecordObject(this, "Set Interior view");
+        Transform view = sceneView.camera.transform;
+        interiorPosition = target.InverseTransformPoint(view.position);
+        interiorRotation = (Quaternion.Inverse(target.rotation) * view.rotation).eulerAngles;
+        interiorFov = Mathf.Clamp(sceneView.camera.fieldOfView, 40f, 100f);
+    }
+#endif
 
     private void LateUpdate() => UpdateView(Time.deltaTime);
 
@@ -297,6 +435,7 @@ public class FollowCamera : MonoBehaviour
         if (IsMounted)
         {
             ApplyMount();
+            cam.fieldOfView = ZoomedFov(cam.fieldOfView);
             return;
         }
 
