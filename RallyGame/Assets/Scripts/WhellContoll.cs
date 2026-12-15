@@ -532,11 +532,16 @@ public class WhellContoll : MonoBehaviour
 
     private void SortAxle(int left, int right)
     {
-        if (Vector3.Dot(WheelCenter(right) - WheelCenter(left), transform.right) >= 0f)
-            return;
+        bool swapColliders = Vector3.Dot(WheelCenter(right) - WheelCenter(left), transform.right) < 0f;
+        if (swapColliders)
+            (wheels[left], wheels[right]) = (wheels[right], wheels[left]);
 
-        (wheels[left], wheels[right]) = (wheels[right], wheels[left]);
-        (meshes[left], meshes[right]) = (meshes[right], meshes[left]);
+        // Authored hubs can be assigned in a different order from their colliders.
+        bool swapVisuals = useAuthoredWheelPivots && meshes[left] && meshes[right]
+            ? Vector3.Dot(meshes[right].position - meshes[left].position, transform.right) < 0f
+            : swapColliders;
+        if (swapVisuals)
+            (meshes[left], meshes[right]) = (meshes[right], meshes[left]);
     }
 
     private void FitFactoryGeometry()
