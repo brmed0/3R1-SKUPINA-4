@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.InputSystem;
 
 // Rally chase and body-mounted driving views.
 // Attach to the Main Camera (NOT as a child of the car) and drag the car into "Target".
@@ -43,13 +44,15 @@ public class FollowCamera : MonoBehaviour
     [Header("Hood view")]
     [Tooltip("The positioned hood camera. If empty, use Camera (2) in this scene.")]
     [SerializeField] private Camera hoodCamera;
-    [Tooltip("Cycle views. Hold Shift to choose a different view at random.")]
+    [Tooltip("Cycle views with C or Gamepad Y/Triangle. Hold Shift+C to choose a different view at random.")]
     [SerializeField] private KeyCode switchViewKey = KeyCode.C;
 
     [SerializeField, Range(0f, 1f)] private float speedStreakStrength = 0.85f;
     private RallySpeedStreaks streaks;
     private Rigidbody vehicleBody;
     private Camera cam;
+    private InputActionMap cameraActions;
+    private InputAction cameraCycleAction;
     private enum View { Normal, Chase, Hood, Bumper, Roof, FarChase }
     private View currentView = View.Normal;
     private bool IsMounted => currentView == View.Hood || currentView == View.Bumper || currentView == View.Roof;
@@ -140,14 +143,28 @@ public class FollowCamera : MonoBehaviour
         streaks.rectTransform.sizeDelta = Vector2.zero;
     }
 
+    private void OnEnable()
+    {
+        if (cameraActions == null)
+        {
+            cameraActions = new InputActionMap("Camera");
+            cameraCycleAction = cameraActions.AddAction("CycleView", InputActionType.Button);
+            cameraCycleAction.AddBinding("<Gamepad>/buttonNorth");
+        }
+
+        cameraActions.Enable();
+    }
+
     private void OnDestroy()
     {
         if (windSource != null) Destroy(windSource);
         if (streaks != null) Destroy(streaks.canvas.gameObject);
+        if (cameraActions != null) cameraActions.Dispose();
     }
 
     private void OnDisable()
     {
+        if (cameraActions != null) cameraActions.Disable();
         if (windSource != null) windSource.Stop();
         if (streaks != null) streaks.Advance(0f, 0f);
     }
@@ -197,7 +214,7 @@ public class FollowCamera : MonoBehaviour
                 }
             }
         }
-        if (Input.GetKeyDown(switchViewKey))
+        if (Input.GetKeyDown(switchViewKey) || cameraCycleAction.WasPressedThisFrame())
             CycleView(shift);
     }
 

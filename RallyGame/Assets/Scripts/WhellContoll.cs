@@ -1,5 +1,6 @@
 using System;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using UnityEngine.Scripting.APIUpdating;
 
 /// <summary>
@@ -122,10 +123,10 @@ public class WhellContoll : MonoBehaviour
     [Tooltip("Use the assigned wheel groups as hub pivots. Leave off for meshes with an off-center pivot.")]
     [SerializeField] private bool useAuthoredWheelPivots;
 
-    [Header("Input (old Input Manager)")]
-    [Tooltip("Handbrake key. WASD / arrows / left stick are already covered by the default Vertical and Horizontal axes.")]
+    [Header("Input (Input System gamepad + legacy keyboard)")]
+    [Tooltip("Keyboard handbrake key. Keyboard movement keeps using the existing Vertical and Horizontal axes.")]
     [SerializeField] private KeyCode handbrakeKey = KeyCode.Space;
-    [Tooltip("Gamepad handbrake button (JoystickButton1 = B on an Xbox pad).")]
+    [Tooltip("Legacy gamepad fallback. The Input System action also uses the east face button (B on Xbox, Circle on PlayStation).")]
     [SerializeField] private KeyCode handbrakePadButton = KeyCode.JoystickButton1;
     [Tooltip("Puts the car back on its wheels.")]
     [SerializeField] private KeyCode resetKey = KeyCode.R;
@@ -363,9 +364,15 @@ public class WhellContoll : MonoBehaviour
 
     private readonly WheelSlipData[] slipData = new WheelSlipData[4];
 
-    // input
+    // Keyboard input stays on the existing axes; gamepad input uses Input System actions.
     private float throttleInput, steerInput;
     private bool handbrakeHeld;
+
+    private InputActionMap drivingActions;
+    private InputAction throttleAction;
+    private InputAction steeringAction;
+    private InputAction handbrakeAction;
+    private InputAction shiftUpAction, shiftDownAction, resetAction;
 
     private float appliedThrottle;                  // throttle pedal after smoothing
     private float brakePedal;
@@ -445,6 +452,9 @@ public class WhellContoll : MonoBehaviour
 
     private void OnDisable()
     {
+        if (drivingActions != null)
+            drivingActions.Disable();
+
         if (wheels == null)
             return;
 
@@ -697,16 +707,63 @@ public class WhellContoll : MonoBehaviour
     //  INPUT (Update)
     // =====================================================================
 
+    private void OnEnable()
+    {
+        if (drivingActions == null)
+            CreateDrivingActions();
+
+        drivingActions.Enable();
+    }
+
+
+    private void OnDestroy()
+    {
+        if (drivingActions != null)
+            drivingActions.Dispose();
+    }
+
+    private void CreateDrivingActions()
+    {
+        drivingActions = new InputActionMap("Driving");
+
+        throttleAction = drivingActions.AddAction("Throttle", InputActionType.Value, expectedControlLayout: "Axis");
+        throttleAction.AddCompositeBinding("1DAxis")
+            .With("Negative", "<Gamepad>/leftTrigger")
+            .With("Positive", "<Gamepad>/rightTrigger");
+        throttleAction.AddBinding("<Gamepad>/leftStick/y")
+            .WithProcessor("axisDeadzone(min=0.15,max=0.95)");
+
+        steeringAction = drivingActions.AddAction("Steering", InputActionType.Value, expectedControlLayout: "Axis");
+        steeringAction.AddBinding("<Gamepad>/leftStick/x")
+            .WithProcessor("axisDeadzone(min=0.15,max=0.95)");
+        steeringAction.AddCompositeBinding("1DAxis")
+            .With("Negative", "<Gamepad>/dpad/left")
+            .With("Positive", "<Gamepad>/dpad/right");
+
+        handbrakeAction = drivingActions.AddAction("Handbrake", InputActionType.Button);
+        handbrakeAction.AddBinding("<Gamepad>/buttonEast");
+
+        shiftUpAction = drivingActions.AddAction("ShiftUp", InputActionType.Button);
+        shiftUpAction.AddBinding("<Gamepad>/rightShoulder");
+        shiftDownAction = drivingActions.AddAction("ShiftDown", InputActionType.Button);
+        shiftDownAction.AddBinding("<Gamepad>/leftShoulder");
+
+        resetAction = drivingActions.AddAction("ResetCar", InputActionType.Button);
+        resetAction.AddBinding("<Gamepad>/start");
+    }
+
     private void Update()
     {
         // The pedals and rack already smooth these inputs in FixedUpdate.
-        throttleInput = Mathf.Clamp(Input.GetAxisRaw("Vertical"), -1f, 1f);
-        steerInput = Mathf.Clamp(Input.GetAxisRaw("Horizontal"), -1f, 1f);
-        handbrakeHeld = Input.GetKey(handbrakeKey) || Input.GetKey(handbrakePadButton);
+        float gamepadThrottle = throttleAction.ReadValue<float>();
+        float gamepadSteer = steeringAction.ReadValue<float>();
+        throttleInput = Mathf.Clamp(Mathf.Abs(gamepadThrottle) > 0.01f ? gamepadThrottle : Input.GetAxisRaw("Vertical"), -1f, 1f);
+        steerInput = Mathf.Clamp(Mathf.Abs(gamepadSteer) > 0.01f ? gamepadSteer : Input.GetAxisRaw("Horizontal"), -1f, 1f);
+        handbrakeHeld = Input.GetKey(handbrakeKey) || Input.GetKey(handbrakePadButton) || handbrakeAction.IsPressed();
 
-        if (Input.GetKeyDown(shiftUpKey)) queuedShift = 1;
-        if (Input.GetKeyDown(shiftDownKey)) queuedShift = -1;
-        if (Input.GetKeyDown(resetKey)) ResetUpright();
+        if (Input.GetKeyDown(shiftUpKey) || shiftUpAction.WasPressedThisFrame()) queuedShift = 1;
+        if (Input.GetKeyDown(shiftDownKey) || shiftDownAction.WasPressedThisFrame()) queuedShift = -1;
+        if (Input.GetKeyDown(resetKey) || resetAction.WasPressedThisFrame()) ResetUpright();
         if (Input.GetKeyDown(debugToggleKey)) showDebug = !showDebug;
     }
 
