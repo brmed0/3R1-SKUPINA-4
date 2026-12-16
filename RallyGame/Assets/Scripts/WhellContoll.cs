@@ -382,6 +382,7 @@ public class WhellContoll : MonoBehaviour
     // motion
     private float speedMS, forwardSpeedMS, slipAngle;
     private float steerAngle;
+    private G36Visuals g36Visuals;
     private int groundedCount;
 
     private bool reverseSelected;
@@ -448,6 +449,7 @@ public class WhellContoll : MonoBehaviour
 
         ApplyCarSetup();
         CacheMeshOffsets();
+        g36Visuals = GetComponentInChildren<G36Visuals>();
     }
 
     private void OnDisable()
@@ -759,6 +761,7 @@ public class WhellContoll : MonoBehaviour
 
     private void Update()
     {
+        if (Time.timeScale == 0f) return;
         // The pedals and rack already smooth these inputs in FixedUpdate.
         float gamepadThrottle = throttleAction.ReadValue<float>();
         float gamepadSteer = steeringAction.ReadValue<float>();
@@ -1351,7 +1354,11 @@ public class WhellContoll : MonoBehaviour
             wheels[i].GetWorldPose(out Vector3 pos, out Quaternion rot);
             Quaternion finalRot = rot * meshOffset[i];
             meshes[i].SetPositionAndRotation(pos - finalRot * meshCenterOffset[i], finalRot);
+            if (g36Visuals)
+                g36Visuals.SetCaliper(i, pos, wheels[i].transform.rotation, wheels[i].steerAngle);
         }
+        if (g36Visuals)
+            g36Visuals.SetCockpit(steerAngle * SteeringRatio, SpeedKmh, EngineRpm);
     }
 
     // Press R to put the car back on its wheels.

@@ -66,7 +66,12 @@ public sealed class PineRidgeStageClock : MonoBehaviour
 
     private void Update()
     {
-        if (!allowStageRestart || !Input.GetKeyDown(KeyCode.T)) return;
+        if (Time.timeScale > 0 && Input.GetKeyDown(KeyCode.T)) RestartStage();
+    }
+
+    public void RestartStage()
+    {
+        if (!allowStageRestart) return;
         car.GetComponent<WhellContoll>().ResetVehiclePose(gridPosition, gridRotation);
         if (paceNotes != null) paceNotes.Restart();
         ResetRun();

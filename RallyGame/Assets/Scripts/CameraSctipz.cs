@@ -47,6 +47,10 @@ public class FollowCamera : MonoBehaviour
     [Tooltip("Cycle views with C or Gamepad Y/Triangle. Hold Shift+C to choose a different view at random.")]
     [SerializeField] private KeyCode switchViewKey = KeyCode.C;
 
+    [Header("Roof view")]
+    [Tooltip("Optional. Leave empty to use a camera named Roof or the built-in roof view.")]
+    [SerializeField] private Camera roofCamera;
+
     [Header("Interior view")]
     [Tooltip("Optional. Leave empty to use the driver-eye settings below (or a camera named Interior if one exists).")]
     [SerializeField] private Camera interiorCamera;
@@ -120,8 +124,10 @@ public class FollowCamera : MonoBehaviour
         vehicleBody = target.GetComponentInParent<Rigidbody>();
 
         if (hoodCamera == null) hoodCamera = FindSceneCamera("Camera(2)");
+        if (roofCamera == null) roofCamera = FindSceneCamera("Roof");
         if (interiorCamera == null) interiorCamera = FindSceneCamera("Interior");
         SetUpMountCamera(hoodCamera);
+        SetUpMountCamera(roofCamera);
         SetUpMountCamera(interiorCamera);
     }
 
@@ -248,6 +254,7 @@ public class FollowCamera : MonoBehaviour
 
     private void Update()
     {
+        if (Time.timeScale == 0f) return;
         UpdateInteriorLook(Time.deltaTime);
         UpdateZoom(Time.deltaTime);
         bool shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
@@ -363,7 +370,8 @@ public class FollowCamera : MonoBehaviour
 
     private void ApplyMount()
     {
-        Camera mountCam = currentView == View.Hood ? hoodCamera : currentView == View.Interior ? interiorCamera : null;
+        Camera mountCam = currentView == View.Hood ? hoodCamera :
+            currentView == View.Roof ? roofCamera : currentView == View.Interior ? interiorCamera : null;
         if (mountCam != null)
         {
             transform.SetPositionAndRotation(mountCam.transform.position, mountCam.transform.rotation);

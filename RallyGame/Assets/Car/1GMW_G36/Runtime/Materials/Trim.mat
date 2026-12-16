@@ -44,7 +44,7 @@ Material:
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _BumpMap:
-        m_Texture: {fileID: 2800000, guid: d5ee213164428c14fb1b70dcc8a15ea3, type: 3}
+        m_Texture: {fileID: 2800000, guid: 5593fb965da633c4a8cbd661b82e8fc8, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _DetailAlbedoMap:
@@ -102,7 +102,7 @@ Material:
     - _AlphaToMask: 0
     - _Blend: 0
     - _BlendModePreserveSpecular: 1
-    - _BumpScale: 0.1036
+    - _BumpScale: 0.24
     - _ClearCoatMask: 0
     - _ClearCoatSmoothness: 0
     - _Cull: 0
