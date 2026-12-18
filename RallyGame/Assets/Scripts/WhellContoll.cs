@@ -58,15 +58,17 @@ public class WhellContoll : MonoBehaviour
         public const float SteerReturnRate = 4f;         // input ramp back to center (grows with speed)
 
         // Tires
-        public const float GripFront = 1.22f;                // wider sport tires
-        public const float GripRear = 1.42f;                // rear > front = stable, understeers first at the limit
+        public const float GripFront = 1.28f;                // wider sport tires
+        public const float GripRear = 1.34f;                // rear > front = stable, understeers first at the limit
         public const float GripForward = 1.18f;
-        public const float SidewaysPeakSlip = 0.16f;     // slip where side grip peaks
+        public const float SidewaysPeakSlip = 0.18f;     // slip where side grip peaks
         public const float SidewaysSlideSlip = 0.55f;    // slip where the tire is fully sliding
-        public const float SidewaysSlideGrip = 0.91f;    // grip kept when fully sliding (fraction of peak)
+        public const float RearPeakSlip = 0.13f;
+        public const float RearSlideSlip = 0.95f;
+        public const float SidewaysSlideGrip = 0.84f;    // grip kept when fully sliding (fraction of peak)
         public const float LoadSensitivity = 0.15f;      // more load = less grip per load (weight transfer costs grip)
         public const float CombinedSlipReference = 0.65f; // forward slip where side grip is cut the most
-        public const float CombinedSlipGripLoss = 0.42f;  // side grip lost on a locked / fully spinning wheel
+        public const float CombinedSlipGripLoss = 0.29f;  // side grip lost on a locked / fully spinning wheel
         public const float GripResponse = 25f;           // how fast grip follows load / slip (per second)
 
         // Traction control (optional game assist)
@@ -81,12 +83,13 @@ public class WhellContoll : MonoBehaviour
         public const float DriftExitDelay = 0.2f;
 
         // Counter-steer assist (0 = off)
-        public const float CounterSteerAssist = 0.23f;
+        public const float CounterSteerAssist = 0.12f;
         public const float CounterSteerDeadZone = 3f;
         public const float CounterSteerMinKmh = 15f;
 
         // Stability
         public const float SuspensionTravel = 0.22f;
+        public const float SpinDamping = 1.5f;
         public const float AntiRoll = 4200f;
         public const float Downforce = 0f;              // was 30. Small, just calms high speed
 
@@ -257,7 +260,7 @@ public class WhellContoll : MonoBehaviour
 
     [Header("Stability")]
     [Tooltip("Damp yaw only while a rear slide is growing. Zero disables this assist.")]
-    [SerializeField, Range(0f, 5f)] private float spinDamping = 2.4f;
+    [SerializeField, Range(0f, 5f)] private float spinDamping = Defaults.SpinDamping;
     [SerializeField, Range(0.1f, 0.6f)] private float suspensionTravel = Defaults.SuspensionTravel;
     [Tooltip("Anti-roll bar stiffness. Higher = flatter cornering, harder to flip.")]
     [SerializeField, Range(0f, 20000f)] private float antiRoll = Defaults.AntiRoll;
@@ -389,7 +392,7 @@ public class WhellContoll : MonoBehaviour
     private bool reverseSelected;
     private float reverseHoldTime, driveContactTime;
     private bool RearAxleUnloaded => !slipData[RearLeft].grounded && !slipData[RearRight].grounded;
-    private bool CanAutoShift => automaticShifting && driveContactTime >= 0.1f &&
+    private bool AutoShiftReady => automaticShifting &&
         manualShiftHold <= 0f && shiftCooldown <= 0f && !reverseSelected && Gear > 0;
     private float tractionCut;
     private bool reengagingAfterUpshift;
@@ -404,6 +407,7 @@ public class WhellContoll : MonoBehaviour
 
     private readonly float[] latGripState = { 1f, 1f, 1f, 1f };
     private readonly float[] fwdGripState = { 1f, 1f, 1f, 1f };
+    private readonly float[] contactGrip = { 1f, 1f, 1f, 1f };
     private readonly float[] staticLoad = { 3000f, 3000f, 3000f, 3000f };
     private float rearGripFactor = 1f;
     private float frontGripFactor = 1f;
@@ -531,6 +535,7 @@ public class WhellContoll : MonoBehaviour
         tcSlipFull = Defaults.TcSlipFull;
         counterSteerAssist = Defaults.CounterSteerAssist;
         suspensionTravel = Defaults.SuspensionTravel;
+        spinDamping = Defaults.SpinDamping;
         antiRoll = Defaults.AntiRoll;
         downforce = Defaults.Downforce;
         rollingResistance = Defaults.RollingResistance;
@@ -684,10 +689,15 @@ public class WhellContoll : MonoBehaviour
                 damper = 0.9f * Mathf.Sqrt(spring * supportedMass),
                 targetPosition = 0.32f
             };
-            wheel.forceAppPointDistance = frontWheel ? 0.18f : 0.22f;
+            // Apply tire forces below the center of mass so braking and lift-off
+            // load the front axle and drive torque loads the rear through the springs.
+            wheel.forceAppPointDistance = frontWheel ? 0.14f : 0.20f;
             wheel.forwardFriction = MakeCurve(0.20f, 1f, 0.65f, 0.84f, gripForward);
-            wheel.sidewaysFriction = MakeCurve(sidewaysPeakSlip, 1f, sidewaysSlideSlip,
-                sidewaysSlideGrip, frontWheel ? gripFront : gripRear);
+            // The wider rear tires build side force earlier and break away over
+            // a longer slip range. Keep custom rigs on their own friction curves.
+            bool rearRallyTire = useFactoryTune && !frontWheel;
+            wheel.sidewaysFriction = MakeCurve(rearRallyTire ? Defaults.RearPeakSlip : sidewaysPeakSlip, 1f,
+                rearRallyTire ? Defaults.RearSlideSlip : sidewaysSlideSlip, sidewaysSlideGrip, frontWheel ? gripFront : gripRear);
         }
     }
 
@@ -1047,7 +1057,15 @@ public class WhellContoll : MonoBehaviour
             return;
         }
 
-        if (!CanAutoShift)
+        if (!AutoShiftReady)
+            return;
+
+        // Hold the gear through a handbrake turn. Once stopped with the rear
+        // wheels planted, select first before the driver releases the brake.
+        bool stoppedOnHandbrake = handbrakeHeld && speedMS < 0.3f &&
+            slipData[RearLeft].grounded && slipData[RearRight].grounded &&
+            transform.up.y > FlippedUpThreshold;
+        if (driveContactTime < 0.1f && !stoppedOnHandbrake)
             return;
 
         float roadKmh = Mathf.Max(0f, ForwardSpeedKmh);
@@ -1091,8 +1109,6 @@ public class WhellContoll : MonoBehaviour
                     throttle *= Mathf.InverseLerp(RallyTopSpeedKmh + 0.7f, RallyTopSpeedKmh - 0.6f, ForwardSpeedKmh);
                 if (RearAxleUnloaded && !handbrakeHeld)
                     throttle *= Mathf.InverseLerp(500f, 0f, rpm - shaftOmega / RpmToRad);
-                // Ease power as the front tires saturate in a tight bend.
-                throttle *= 1f - 0.85f * CornerDemand();
                 // Restore power as the clutch bites so the unloaded engine cannot flare.
                 if (reengagingAfterUpshift)
                     throttle *= clutchEngagement;
@@ -1151,7 +1167,8 @@ public class WhellContoll : MonoBehaviour
 
         // Shift on the 7200 RPM crossing only above the next gear's downshift
         // speed. Free revs or wheelspin at low road speed must not trigger it.
-        if (CanAutoShift && !IsShifting && Gear < ForwardRatios.Length && clutchEngagement >= 0.7f &&
+        if (AutoShiftReady && driveContactTime >= 0.1f && !IsShifting &&
+            Gear < ForwardRatios.Length && clutchEngagement >= 0.7f &&
             ForwardSpeedKmh >= DownshiftKmh[Gear - 1] + 1f &&
             engineOmega >= AutomaticUpshiftRpm * RpmToRad)
         {
@@ -1220,17 +1237,6 @@ public class WhellContoll : MonoBehaviour
     }
 
     // --- steering -------------------------------------------------------------
-    private float CornerDemand()
-    {
-        if (handbrakeHeld || forwardSpeedMS <= 0f || !slipData[FrontLeft].grounded || !slipData[FrontRight].grounded)
-            return 0f;
-
-        float demand = speedMS * speedMS * Mathf.Abs(Mathf.Tan(steerAngle * Mathf.Deg2Rad)) / wheelbase;
-        // Fade out at speed so quick left-right corrections keep their normal balance.
-        return Mathf.InverseLerp(65f, 55f, SpeedKmh) * Mathf.InverseLerp(13f, 20f, demand) *
-            Mathf.InverseLerp(0.55f, 0.95f, Mathf.Abs(steerSmooth));
-    }
-
     private void ApplySteering(float dt)
     {
         // the input ramps toward the key / stick and returns to center on its own.
@@ -1277,7 +1283,7 @@ public class WhellContoll : MonoBehaviour
 
     // --- tire grip: load sensitivity + combined slip ------------------------------
 
-    // Nothing here knows about drifting. Grip only depends on tire load and forward slip.
+    // Tire load, slip and contact determine grip independently of the HUD drift state.
     private void UpdateFrontGrip(float dt)
     {
         float a = UpdateWheelGrip(0, gripFront, dt);
@@ -1296,6 +1302,7 @@ public class WhellContoll : MonoBehaviour
     private float UpdateWheelGrip(int i, float baseGrip, float dt)
     {
         WheelSlipData d = slipData[i];
+        WheelFrictionCurve curve = wheels[i].sidewaysFriction;
         float targetSide = 1f;
         float targetForward = 1f;
 
@@ -1311,9 +1318,7 @@ public class WhellContoll : MonoBehaviour
             float sideKeep = 1f - combinedSlipGripLoss * Mathf.SmoothStep(0f, 1f, u);
 
             targetSide = loadMul * sideKeep;
-            if (i < RearLeft)
-                targetSide *= 1f + 0.10f * CornerDemand();
-            float lateralSlip = Mathf.InverseLerp(sidewaysPeakSlip, sidewaysSlideSlip, Mathf.Abs(d.sidewaysSlip));
+            float lateralSlip = Mathf.InverseLerp(curve.extremumSlip, curve.asymptoteSlip, Mathf.Abs(d.sidewaysSlip));
             targetForward = loadMul * Mathf.Lerp(1f, 0.75f, lateralSlip);
         }
 
@@ -1322,16 +1327,15 @@ public class WhellContoll : MonoBehaviour
         latGripState[i] = Mathf.Lerp(latGripState[i], targetSide, k);
         fwdGripState[i] = Mathf.Lerp(fwdGripState[i], targetForward, k);
 
-        SetSidewaysGrip(wheels[i], baseGrip * latGripState[i]);
-        SetForwardGrip(wheels[i], gripForward * fwdGripState[i]);
-        return latGripState[i];
-    }
-
-    private void SetSidewaysGrip(WheelCollider wheel, float stiffness)
-    {
-        WheelFrictionCurve f = wheel.sidewaysFriction;
-        f.stiffness = stiffness;
-        wheel.sidewaysFriction = f;
+        // Soften the first tire impulse on touchdown. Short skips over bumps
+        // only reduce grip slightly, while a jump takes 0.12 s to settle.
+        contactGrip[i] = Mathf.MoveTowards(contactGrip[i], d.grounded ? 1f : 0.58f,
+            (d.grounded ? 3.5f : 2f) * dt);
+        float lateral = latGripState[i] * contactGrip[i];
+        curve.stiffness = baseGrip * lateral;
+        wheels[i].sidewaysFriction = curve;
+        SetForwardGrip(wheels[i], gripForward * fwdGripState[i] * contactGrip[i]);
+        return lateral;
     }
 
     private void SetForwardGrip(WheelCollider wheel, float stiffness)
@@ -1460,6 +1464,7 @@ public class WhellContoll : MonoBehaviour
         tractionCut = 0f;
         for (int i = 0; i < 4; i++)
         {
+            contactGrip[i] = 1f;
             latGripState[i] = 1f;
             fwdGripState[i] = 1f;
             absPressure[i] = 1f;
