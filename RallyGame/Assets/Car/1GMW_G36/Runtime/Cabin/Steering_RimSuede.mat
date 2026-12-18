@@ -21,7 +21,7 @@ Material:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_Name: Steering_RimSuede
-  m_Shader: {fileID: 4800000, guid: 48b2d4730a5d74142b02cc593e8c9333, type: 3}
+  m_Shader: {fileID: 4800000, guid: 8302eda97bd542e7bb32a126380a15bb, type: 3}
   m_Parent: {fileID: 0}
   m_ModifiedSerializedProperties: 0
   m_ValidKeywords:
@@ -38,6 +38,10 @@ Material:
   m_SavedProperties:
     serializedVersion: 3
     m_TexEnvs:
+    - _Footwell:
+        m_Texture: {fileID: 2800000, guid: 56e080d86c6a0024c9813488339e87a3, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     - _BaseMap:
         m_Texture: {fileID: 2800000, guid: 2ef9de3ebd53ea249b281e2b5132db99, type: 3}
         m_Scale: {x: 1, y: 1}
@@ -121,7 +125,7 @@ Material:
     - _ReceiveShadows: 1
     - _ScreenSpaceReflections: 1
     - _ScreenSpaceReflectionsContributeTransparent: 1
-    - _Smoothness: 0.16
+    - _Smoothness: 0.12
     - _SmoothnessTextureChannel: 0
     - _SpecularHighlights: 0
     - _SrcBlend: 1
@@ -131,9 +135,9 @@ Material:
     - _XRMotionVectorsPass: 1
     - _ZWrite: 1
     m_Colors:
-    - _BaseColor: {r: 5.65, g: 5.47, b: 5.25, a: 1}
-    - _Color: {r: 2.1970513, g: 2.1649547, b: 2.1249325, a: 1}
+    - _BaseColor: {r: 1.1345048, g: 1.1345048, b: 1.1345048, a: 1}
+    - _Color: {r: 1.1345048, g: 1.1345048, b: 1.1345048, a: 1}
     - _EmissionColor: {r: 0, g: 0, b: 0, a: 1}
-    - _SpecColor: {r: 0.748379, g: 0.73654115, b: 0.720947, a: 1}
+    - _SpecColor: {r: 0.19999996, g: 0.19999996, b: 0.19999996, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1
