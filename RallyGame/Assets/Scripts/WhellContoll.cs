@@ -44,8 +44,8 @@ public class WhellContoll : MonoBehaviour
         public const float ThrottleFall = 8f;
         public const float BrakeRise = 6f;
         public const float BrakeFall = 12f;
-        public const float HandbrakeRise = 8f;
-        public const float HandbrakeFall = 7f;
+        public const float HandbrakeRise = 5f;
+        public const float HandbrakeFall = 9f;
 
         // Steering
         public const float MaxSteer = 32f;               // road wheel degrees
@@ -73,8 +73,8 @@ public class WhellContoll : MonoBehaviour
 
         // Traction control (optional game assist)
         public const float TractionControl = 0.48f;       // 0 = off, 1 = cuts throttle completely when the wheels spin
-        public const float TcSlipStart = 0.16f;          // rear wheel forward slip where TC starts to cut
-        public const float TcSlipFull = 0.43f;           // rear wheel forward slip where TC cuts the most
+        public const float TcSlipStart = 0.11f;          // rear wheel forward slip where TC starts to cut
+        public const float TcSlipFull = 0.39f;           // rear wheel forward slip where TC cuts the most
 
         // Drift detection (only for IsDrifting + events, it does not change the physics)
         public const float DriftEnterAngle = 12f;
@@ -89,7 +89,7 @@ public class WhellContoll : MonoBehaviour
 
         // Stability
         public const float SuspensionTravel = 0.22f;
-        public const float SpinDamping = 1.5f;
+        public const float SpinDamping = 2.5f;
         public const float AntiRoll = 4200f;
         public const float Downforce = 0f;              // was 30. Small, just calms high speed
 
@@ -1277,7 +1277,9 @@ public class WhellContoll : MonoBehaviour
         float beyondDeadZone = Mathf.Max(0f, Mathf.Abs(slipAngle) - counterSteerDeadZone);
         if (beyondDeadZone <= 0f) return 0f;
 
-        float correction = Mathf.Min(8f, beyondDeadZone * counterSteerAssist);
+        // Help unwind a slide when the driver centers the steering.
+        float returning = 1f - Mathf.Clamp01(Mathf.Abs(steerSmooth) * 2f);
+        float correction = Mathf.Min(8f, beyondDeadZone * counterSteerAssist * (1f + returning));
         return Mathf.Sign(slipAngle) * correction * speedGate;
     }
 
@@ -1373,7 +1375,7 @@ public class WhellContoll : MonoBehaviour
 
     private void DampenGrowingSlide()
     {
-        if (forwardSpeedMS < 4f || handbrakeHeld || handbrakePedal > 0.2f ||
+        if (forwardSpeedMS < 4f ||
             !slipData[RearLeft].grounded || !slipData[RearRight].grounded)
             return;
 
@@ -1382,7 +1384,10 @@ public class WhellContoll : MonoBehaviour
         if (yawRate * slipAngle >= 0f)
             return;
 
-        float amount = Mathf.InverseLerp(6f, 23f, Mathf.Abs(slipAngle));
+        // Build damping as the rear starts to slide, then blend it back in
+        // as the handbrake releases instead of switching on all at once.
+        float amount = Mathf.InverseLerp(2f, 18f, Mathf.Abs(slipAngle));
+        amount *= 1f - 0.75f * handbrakePedal;
         rb.AddTorque(-up * (yawRate * spinDamping * amount), ForceMode.Acceleration);
     }
 
