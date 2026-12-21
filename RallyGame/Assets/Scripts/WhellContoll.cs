@@ -5,7 +5,7 @@ using UnityEngine.Scripting.APIUpdating;
 
 /// <summary>
 /// WheelCollider vehicle controller tuned for the European BMW E36 M3 3.2 coupe.
-/// The assisted controls keep W/S for drive, brake and reverse. E/Q can select gears.
+/// The assisted controls keep W/S for drive, brake and reverse. At rest Q selects reverse and E selects first.
 /// </summary>
 [MovedFrom(true, sourceAssembly: "Assembly-CSharp", sourceClassName: "WheelControll")]
 [DisallowMultipleComponent]
@@ -27,7 +27,7 @@ public class WhellContoll : MonoBehaviour
         public const float RearTireRadius = (17f * 0.0254f + 2f * 0.245f * 0.40f) * 0.5f;
 
         public const float DrivetrainEfficiency = 0.90f;
-        public const float ReverseSpeedKmh = 40f;
+        public const float ReverseSpeedKmh = 30f;
 
         // Differential (mild LSD, ~25-30% lock)
         public const float LsdLock = 0.25f;              // 0 = open, 1 = locked
@@ -145,8 +145,11 @@ public class WhellContoll : MonoBehaviour
     [SerializeField] private bool automaticShifting = true;
     [SerializeField] private KeyCode shiftUpKey = KeyCode.E;
     [SerializeField] private KeyCode shiftDownKey = KeyCode.Q;
+    [Tooltip("Toggle neutral while moving. Press again to select a gear for the current road speed.")]
+    [SerializeField] private KeyCode neutralKey = KeyCode.N;
     [SerializeField, Range(0.5f, 1f)] private float drivetrainEfficiency = Defaults.DrivetrainEfficiency;
     [SerializeField, Min(0.1f)] private float shiftDuration = 0.23f;
+    [Tooltip("Reverse speed limit in km/h. Remains adjustable with the factory tune enabled.")]
     [SerializeField, Range(5f, 80f)] private float reverseSpeedKmh = Defaults.ReverseSpeedKmh;
 
     // Rally ratios tuned for 7200 RPM at 45, 70, 95, 125, 160 and 185 km/h on level tarmac.
@@ -338,7 +341,8 @@ public class WhellContoll : MonoBehaviour
     public float EngineRpm => engineOmega / RpmToRad;
     public float IdleRpm => EngineIdleRpm;
     public float MaxRpm => EngineLimitRpm;
-    public int Gear { get; private set; } = 1;
+    /// <summary>-1 is reverse, 0 is neutral, and 1 through 6 are forward gears.</summary>
+    public int Gear { get; private set; }
     public bool IsShifting => shiftTimeRemaining > 0f;
     internal int ShiftTarget => IsShifting ? selectedGear : Gear;
     private float ShiftInterval => reengagingAfterUpshift ? shiftDuration * 0.75f : shiftDuration;
@@ -379,7 +383,7 @@ public class WhellContoll : MonoBehaviour
     private InputAction throttleAction;
     private InputAction steeringAction;
     private InputAction handbrakeAction;
-    private InputAction shiftUpAction, shiftDownAction, resetAction;
+    private InputAction shiftUpAction, shiftDownAction, neutralAction, resetAction;
 
     private float appliedThrottle;                  // throttle pedal after smoothing
     private float brakePedal;
@@ -393,6 +397,11 @@ public class WhellContoll : MonoBehaviour
     private int groundedCount;
 
     private bool reverseSelected;
+    private bool neutralRequested, manualNeutral;
+    private float downshiftDelay;
+    private float driveSupport = 1f;
+    private bool InReverse => reverseSelected || Gear < 0;
+    private const float ReverseIntentSeconds = 0.08f; // plus the normal clutch shift
     private float reverseHoldTime, driveContactTime;
     private bool RearAxleUnloaded => !slipData[RearLeft].grounded && !slipData[RearRight].grounded;
     private bool AutoShiftReady => automaticShifting &&
@@ -403,7 +412,9 @@ public class WhellContoll : MonoBehaviour
     private float engineOmega = EngineIdleRpm * RpmToRad;
     private float clutchEngagement, clutchTravel = 1f, filteredWheelRpm;
     private float shiftTimeRemaining, shiftCooldown, manualShiftHold;
-    private int selectedGear = 1, queuedShift;
+    private int selectedGear, queuedShift;
+    private const float NeutralDelay = 0.5f;
+    private float stoppedIdleTime;
     private bool limiterActive;
     private float wheelbase, frontTrack;
     private readonly float[] absPressure = { 1f, 1f, 1f, 1f };
@@ -502,7 +513,6 @@ public class WhellContoll : MonoBehaviour
         centerOfMassHeight = Defaults.CenterOfMassHeight;
         frontWeightShare = Defaults.FrontWeightShare;
         drivetrainEfficiency = Defaults.DrivetrainEfficiency;
-        reverseSpeedKmh = Defaults.ReverseSpeedKmh;
         lsdLock = Defaults.LsdLock;
         lsdPreload = Defaults.LsdPreload;
         lsdRamp = Defaults.LsdRamp;
@@ -684,13 +694,18 @@ public class WhellContoll : MonoBehaviour
             float supportedMass = carMass * (frontWheel ? frontWeightShare : 1f - frontWeightShare) * 0.5f;
             staticLoad[i] = supportedMass * Physics.gravity.magnitude;
             wheel.sprungMass = supportedMass;
-            wheel.suspensionDistance = suspensionTravel;
-            float spring = frontWheel ? 36000f : 39000f;
+            // Extra rebound travel lets the tires follow dips. Keep spring preload
+            // and the static hub position unchanged so the car sits at the same height.
+            float travel = suspensionTravel + (useFactoryTune ? 0.075f : 0f);
+            wheel.suspensionDistance = travel;
+            float spring = useFactoryTune
+                ? (frontWheel ? 27000f : 29250f)
+                : (frontWheel ? 36000f : 39000f);
             wheel.suspensionSpring = new JointSpring
             {
                 spring = spring,
-                damper = 0.9f * Mathf.Sqrt(spring * supportedMass),
-                targetPosition = 0.32f
+                damper = (useFactoryTune ? 0.8f : 0.9f) * Mathf.Sqrt(spring * supportedMass),
+                targetPosition = 1f - 0.68f * suspensionTravel / travel
             };
             // Apply tire forces below the center of mass so braking and lift-off
             // load the front axle and drive torque loads the rear through the springs.
@@ -787,6 +802,9 @@ public class WhellContoll : MonoBehaviour
         shiftDownAction = drivingActions.AddAction("ShiftDown", InputActionType.Button);
         shiftDownAction.AddBinding("<Gamepad>/leftShoulder");
 
+        neutralAction = drivingActions.AddAction("ToggleNeutral", InputActionType.Button);
+        neutralAction.AddBinding("<Gamepad>/buttonWest");
+
         resetAction = drivingActions.AddAction("ResetCar", InputActionType.Button);
         resetAction.AddBinding("<Gamepad>/start");
     }
@@ -803,6 +821,7 @@ public class WhellContoll : MonoBehaviour
 
         if (Input.GetKeyDown(shiftUpKey) || shiftUpAction.WasPressedThisFrame()) queuedShift = 1;
         if (Input.GetKeyDown(shiftDownKey) || shiftDownAction.WasPressedThisFrame()) queuedShift = -1;
+        if (Input.GetKeyDown(neutralKey) || neutralAction.WasPressedThisFrame()) neutralRequested = true;
         if (Input.GetKeyDown(resetKey) || resetAction.WasPressedThisFrame()) ResetUpright();
         if (Input.GetKeyDown(debugToggleKey)) showDebug = !showDebug;
     }
@@ -837,18 +856,25 @@ public class WhellContoll : MonoBehaviour
         speedMS = flat.magnitude;
         forwardSpeedMS = Vector3.Dot(vel, transform.forward);
 
-        float raw = speedMS > 0.01f ? Vector3.SignedAngle(transform.forward, flat, up) : 0f;
-
-        // Driving backwards is not a slide: fade the angle out as the velocity points behind the car.
-        float reverseBlend = forwardSpeedMS < -1f ? Mathf.InverseLerp(135f, 165f, Mathf.Abs(raw)) : 0f;
-        float lowSpeedFade = Mathf.InverseLerp(SlipMinSpeed, SlipMinSpeed * 2f, speedMS);
-
-        slipAngle = Mathf.Lerp(raw, 0f, reverseBlend) * lowSpeedFade;
+        // A reversing car turns about its rearward travel axis. Measuring from
+        // the nose incorrectly turns a normal parking manoeuvre into a drift.
+        Vector3 heading = InReverse && forwardSpeedMS < 0f ? -transform.forward : transform.forward;
+        float raw = speedMS > 0.01f ? Vector3.SignedAngle(heading, flat, up) : 0f;
+        // Preserve the forward-gear recovery assist for a spin past 90 degrees.
+        if (!InReverse && forwardSpeedMS < -1f)
+            raw *= 1f - Mathf.InverseLerp(135f, 165f, Mathf.Abs(raw));
+        slipAngle = raw * Mathf.InverseLerp(SlipMinSpeed, SlipMinSpeed * 2f, speedMS);
     }
 
     // --- drift state ------------------------------------------------------
     private void UpdateDriftState(float dt)
     {
+        if (InReverse)
+        {
+            EndDrift();
+            return;
+        }
+
         float kmh = SpeedKmh;
         float absSlip = Mathf.Abs(slipAngle);
 
@@ -931,7 +957,9 @@ public class WhellContoll : MonoBehaviour
         UpdateDriveDirection(dt);
 
         float demand = reverseSelected ? -throttleInput : throttleInput;
-        float throttleTarget = upright ? Mathf.Max(0f, demand) : 0f;
+        if (Gear == 0 && !IsShifting && Mathf.Abs(demand) <= 0.12f) demand = 0f;
+        bool holdingReverse = reverseSelected && (handbrakeHeld || handbrakePedal > 0.1f);
+        float throttleTarget = upright && !holdingReverse ? Mathf.Max(0f, demand) : 0f;
         float brakeTarget = Mathf.Max(0f, -demand);
         float handbrakeTarget = handbrakeHeld ? 1f : 0f;
         appliedThrottle = Mathf.MoveTowards(appliedThrottle, throttleTarget,
@@ -941,9 +969,15 @@ public class WhellContoll : MonoBehaviour
         handbrakePedal = Mathf.MoveTowards(handbrakePedal, handbrakeTarget,
             (handbrakeTarget > handbrakePedal ? handbrakeRiseRate : handbrakeFallRate) * dt);
 
+        // The tire may still touch the road while carrying almost no load.
+        // Cut power as the axle unloads and feed it back in over the landing.
+        float rearLoad = Mathf.Max(0f, slipData[RearLeft].load) + Mathf.Max(0f, slipData[RearRight].load);
+        float supported = Mathf.InverseLerp(0.10f, 0.68f, rearLoad / (staticLoad[RearLeft] + staticLoad[RearRight]));
+        driveSupport = Mathf.Min(supported, driveSupport + 8f * dt);
+
         // A free-revving engine says nothing about road speed. Wait for steady
         // contact after a jump or handbrake release before selecting a gear.
-        bool driving = upright && !handbrakeHeld && handbrakePedal < 0.1f &&
+        bool driving = upright && driveSupport > 0.5f && !handbrakeHeld && handbrakePedal < 0.1f &&
             slipData[RearLeft].grounded && slipData[RearRight].grounded;
         driveContactTime = driving ? Mathf.Min(1f, driveContactTime + dt) : 0f;
         UpdateTractionControl(dt);
@@ -952,6 +986,8 @@ public class WhellContoll : MonoBehaviour
 
         float hold = speedMS < 0.6f && throttleTarget < 0.05f && brakePedal < 0.05f
             ? CoastBrake * (1f - speedMS / 0.6f) : 0f;
+        if (upright && groundedCount >= 2 && (InReverse || speedMS <= 0.5f))
+            hold = Mathf.Max(hold, LowSpeedBrakeAssist());
 
         for (int i = 0; i < wheels.Length; i++)
         {
@@ -980,26 +1016,140 @@ public class WhellContoll : MonoBehaviour
         tractionCut = Mathf.MoveTowards(tractionCut, target, (target > tractionCut ? 12f : 4f) * dt);
     }
 
-    // Preserve the existing brake-first W/S controls, including on a slope.
+    // Per-wheel brake torque, using the road grade rather than body pitch
+    // so suspension dive does not trigger hill hold.
+    private float LowSpeedBrakeAssist()
+    {
+        if (speedMS > 0.5f && SpeedKmh < reverseSpeedKmh - 1f) return 0f;
+        Vector3 normal = Vector3.zero;
+        for (int i = 0; i < wheels.Length; i++)
+            if (slipData[i].grounded) normal += slipData[i].normal;
+
+        Vector3 alongRoad = Vector3.ProjectOnPlane(transform.forward, normal).normalized;
+        float downhill = Vector3.Dot(Physics.gravity, alongRoad);
+        float radius = (wheels[RearLeft].radius + wheels[RearRight].radius) * 0.5f;
+        float torquePerAcceleration = rb.mass * radius / groundedCount;
+        if (speedMS <= 0.5f)
+        {
+            // Hold both directions in neutral. As the clutch bites, only
+            // oppose rollback, allowing the selected gear to pull away.
+            bool holding = Gear == 0 || IsShifting || appliedThrottle < 0.05f;
+            // WheelCollider can creep downhill with the brakes locked.
+            // Assist static friction only as manual neutral settles to rest.
+            if (manualNeutral && groundedCount == 4 && Mathf.Abs(downhill) > 0.1f)
+            {
+                float holdFraction = Mathf.InverseLerp(0.5f, 0.25f, speedMS);
+                rb.AddForce(-alongRoad * (downhill * holdFraction), ForceMode.Acceleration);
+            }
+            float direction = Gear < 0 ? -1f : 1f;
+            float grade = holding ? Mathf.Abs(downhill) : -direction * downhill;
+            if (grade < 0.1f) return 0f;
+            float axleTorque = wheels[RearLeft].motorTorque + wheels[RearRight].motorTorque;
+            float drive = holding ? 0f : Mathf.Max(0f, direction * axleTorque);
+            return Mathf.Max(0f, grade * torquePerAcceleration * 1.15f - drive / groundedCount);
+        }
+
+        // A throttle cut alone cannot limit speed when gravity drives the car.
+        if (forwardSpeedMS >= 0f || Gear >= 0) return 0f;
+        float approach = Mathf.InverseLerp(reverseSpeedKmh - 1f, reverseSpeedKmh, SpeedKmh);
+        float excess = Mathf.Max(0f, SpeedKmh - reverseSpeedKmh);
+        return torquePerAcceleration * Mathf.Min(5f, approach * Mathf.Max(0f, -downhill) + excess);
+    }
+
+    private void EnterNeutral(bool manual)
+    {
+        manualNeutral = manual;
+        reverseSelected = reengagingAfterUpshift = false;
+        Gear = selectedGear = queuedShift = 0;
+        shiftTimeRemaining = shiftCooldown = manualShiftHold = downshiftDelay = 0f;
+        stoppedIdleTime = reverseHoldTime = clutchEngagement = launchWheelTorque = 0f;
+    }
+
+    private int RollingGear()
+    {
+        float roadRpm = Mathf.Abs(forwardSpeedMS) / (wheels[RearLeft].radius * RpmToRad);
+        float wheelRpm = Mathf.Max(roadRpm, Mathf.Max(Mathf.Abs(filteredWheelRpm), Mathf.Abs(DrivenWheelRpm())));
+        int gear = 1;
+        // Use the calibrated road-speed bands too. A coasting tire turns
+        // more slowly than a driven tire at the same speed.
+        while (gear < ForwardRatios.Length &&
+               (ForwardSpeedKmh >= DownshiftKmh[gear - 1] * 0.94f ||
+                wheelRpm * OverallRatio(gear) > AutomaticUpshiftRpm - 150f))
+            gear++;
+        return gear;
+    }
+
     private void UpdateDriveDirection(float dt)
     {
-        bool stopped = speedMS < 0.3f && groundedCount >= 2 && !handbrakeHeld;
+        // Arm reverse while the handbrake holds the car. The clutch remains
+        // open until release. Never queue a direction change at driving speed.
+        bool stopped = speedMS < 0.3f && groundedCount >= 2 && transform.up.y > FlippedUpThreshold;
+        // Unlike automatic neutral, manually selected N stays disconnected
+        // even with the throttle held. Never change direction while rolling.
+        bool toggle = neutralRequested;
+        neutralRequested = false;
+        if (toggle && !manualNeutral)
+        {
+            EnterNeutral(true);
+            return;
+        }
+        if (manualNeutral)
+        {
+            bool requestDrive = toggle || (queuedShift > 0 && forwardSpeedMS >= -0.3f);
+            bool requestReverse = (queuedShift < 0 && stopped) || (toggle && forwardSpeedMS < -0.3f);
+            queuedShift = 0;
+            if ((!requestDrive && !requestReverse) || groundedCount < 2 ||
+                transform.up.y <= FlippedUpThreshold || (!stopped && Mathf.Abs(forwardSpeedMS) < 0.3f))
+                return;
+            if (requestReverse && -ForwardSpeedKmh > reverseSpeedKmh + 1f)
+                return;
+            manualNeutral = false;
+            reverseSelected = requestReverse;
+            BeginShift(requestReverse ? -1 : RollingGear());
+            manualShiftHold = stopped ? 2f : 0f;
+            return;
+        }
+
+        // A brief pause while braking or changing pedals must not shift the car.
+        // Leave an explicit Q/E selection engaged long enough to pull away.
+        bool idle = stopped && speedMS < 0.1f && Mathf.Abs(throttleInput) < 0.05f &&
+            queuedShift == 0 && !IsShifting && Gear != 0 && manualShiftHold <= 0f;
+        stoppedIdleTime = idle ? stoppedIdleTime + dt : 0f;
+        if (stoppedIdleTime >= NeutralDelay)
+        {
+            EnterNeutral(false);
+            appliedThrottle = 0f;
+        }
+
+        // First is ready for take-off. Keep the existing clutch ramp on W.
+        if (Gear == 0 && !IsShifting && throttleInput > 0.12f && forwardSpeedMS > -0.3f &&
+            groundedCount >= 2 && transform.up.y > FlippedUpThreshold)
+        {
+            Gear = selectedGear = 1;
+            queuedShift = 0;
+            reverseHoldTime = 0f;
+        }
+
+        bool selectReverse = stopped && (Gear == 0 || Gear == 1) && queuedShift < 0 && throttleInput <= 0.12f;
+        bool selectFirst = stopped && Gear <= 0 && queuedShift > 0 && throttleInput >= -0.12f;
         reverseHoldTime = stopped && !reverseSelected && throttleInput < -0.12f
             ? reverseHoldTime + dt : 0f;
-        bool wantsReverse = reverseHoldTime >= 1.1f;
-        bool wantsForward = speedMS <= 0.65f && reverseSelected && throttleInput > 0.12f;
+        bool wantsReverse = !reverseSelected && (selectReverse || reverseHoldTime + 0.0001f >= ReverseIntentSeconds);
+        bool wantsForward = selectFirst || (reverseSelected && stopped && throttleInput > 0.12f);
         if (wantsReverse || wantsForward)
         {
             reverseSelected = wantsReverse;
+            reverseHoldTime = 0f;
             appliedThrottle = 0f;
             BeginShift(reverseSelected ? -1 : 1);
-            manualShiftHold = 0f;
+            manualShiftHold = selectReverse || selectFirst ? 2f : 0f;
             queuedShift = 0;
         }
     }
 
     private static float OverallRatio(int gear)
     {
+        if (gear == 0) return 0f;
         if (gear < 0)
             return -ReverseRatio * FinalDrive;
 
@@ -1019,6 +1169,7 @@ public class WhellContoll : MonoBehaviour
 
     private void UpdateGearbox(float dt)
     {
+        downshiftDelay = Mathf.Max(0f, downshiftDelay - dt);
         shiftCooldown = Mathf.Max(0f, shiftCooldown - dt);
         manualShiftHold = Mathf.Max(0f, manualShiftHold - dt);
         if (IsShifting)
@@ -1034,6 +1185,9 @@ public class WhellContoll : MonoBehaviour
             shiftTimeRemaining = Mathf.Max(0f, shiftTimeRemaining - dt);
             if (!IsShifting)
             {
+                // Only delay the opposite automatic shift. Manual requests
+                // and another full-throttle upshift stay responsive.
+                downshiftDelay = selectedGear > Gear && Gear > 0 ? 0.85f : 0f;
                 Gear = selectedGear;
                 shiftCooldown = 0.22f;
             }
@@ -1075,8 +1229,11 @@ public class WhellContoll : MonoBehaviour
         // Separate up and down thresholds so a small change in speed cannot hunt
         // between gears. After heavy braking, select the lower gear in one shift.
         float stableWheelRpm = Mathf.Max(roadWheelRpm, Mathf.Abs(filteredWheelRpm));
+        if (Gear > 1 && downshiftDelay > 0f && roadKmh > DownshiftKmh[Gear - 2] * 0.55f)
+            return;
+
         int lower = Gear;
-        while (lower > 1 && roadKmh <= DownshiftKmh[lower - 2] &&
+        while (lower > 1 && roadKmh <= DownshiftKmh[lower - 2] * 0.94f &&
                stableWheelRpm * OverallRatio(lower - 1) < EngineLimitRpm - 180f)
             lower--;
         if (lower != Gear)
@@ -1089,7 +1246,14 @@ public class WhellContoll : MonoBehaviour
         float ratio = OverallRatio(Gear);
         // WheelCollider reports the last physics step's wheel speeds. Compliance in
         // the driveline keeps that feedback from alternating between drive and braking.
-        filteredWheelRpm = Mathf.Lerp(filteredWheelRpm, DrivenWheelRpm(), 1f - Mathf.Exp(-dt / 0.10f));
+        float axleRpm = DrivenWheelRpm();
+        if (driveSupport < 1f && Gear != 0 && !handbrakeHeld)
+        {
+            // A spinning, unloaded tire is a poor speed reference for the clutch.
+            float roadRpm = forwardSpeedMS / (wheels[RearLeft].radius * RpmToRad);
+            axleRpm = Mathf.Lerp(roadRpm, axleRpm, driveSupport);
+        }
+        filteredWheelRpm = Mathf.Lerp(filteredWheelRpm, axleRpm, 1f - Mathf.Exp(-dt / 0.10f));
         float shaftOmega = filteredWheelRpm * RpmToRad * ratio;
         float rpm = EngineRpm;
         if (rpm >= EngineLimitRpm - 0.5f)
@@ -1105,17 +1269,17 @@ public class WhellContoll : MonoBehaviour
             else
             {
                 float reverseCut = Gear < 0
-                    ? Mathf.InverseLerp(reverseSpeedKmh, reverseSpeedKmh - 4f, -ForwardSpeedKmh)
+                    ? Mathf.InverseLerp(reverseSpeedKmh, reverseSpeedKmh - 4f, SpeedKmh)
                     : 1f;
                 throttle = appliedThrottle * (1f - tractionCut) * reverseCut;
                 if (Gear == ForwardRatios.Length)
                     throttle *= Mathf.InverseLerp(RallyTopSpeedKmh + 0.7f, RallyTopSpeedKmh - 0.6f, ForwardSpeedKmh);
-                if (RearAxleUnloaded && !handbrakeHeld)
-                    throttle *= Mathf.InverseLerp(500f, 0f, rpm - shaftOmega / RpmToRad);
+                if (Gear != 0 && !handbrakeHeld)
+                    throttle *= driveSupport;
                 // Restore power as the clutch bites so the unloaded engine cannot flare.
                 if (reengagingAfterUpshift)
                     throttle *= clutchEngagement;
-                if (Gear <= 1 && handbrakePedal < 0.22f)
+                if (Gear != 0 && Gear <= 1 && handbrakePedal < 0.22f)
                     throttle = ModulateLaunchThrottle(throttle, rpm, ratio);
             }
         }
@@ -1142,8 +1306,8 @@ public class WhellContoll : MonoBehaviour
         float freeOmega = engineOmega + EngineTorqueNm * dt / EngineInertia;
 
         bool brakingToStop = brakePedal > 0.08f && shaftOmega < 1250f * RpmToRad;
-        bool clutchOpen = IsShifting || !upright || handbrakeHeld || handbrakePedal > 0.1f ||
-            RearAxleUnloaded || brakingToStop ||
+        bool clutchOpen = Gear == 0 || IsShifting || !upright || handbrakeHeld || handbrakePedal > 0.1f ||
+            RearAxleUnloaded || driveSupport <= 0.01f || brakingToStop ||
             (shaftOmega < EngineIdleRpm * RpmToRad && appliedThrottle < 0.04f);
         float clutchTorque = 0f;
         if (clutchOpen)
@@ -1171,6 +1335,7 @@ public class WhellContoll : MonoBehaviour
         // Shift on the 7200 RPM crossing only above the next gear's downshift
         // speed. Free revs or wheelspin at low road speed must not trigger it.
         if (AutoShiftReady && driveContactTime >= 0.1f && !IsShifting &&
+            brakePedal < 0.05f && throttleInput > 0.05f &&
             Gear < ForwardRatios.Length && clutchEngagement >= 0.7f &&
             ForwardSpeedKmh >= DownshiftKmh[Gear - 1] + 1f &&
             engineOmega >= AutomaticUpshiftRpm * RpmToRad)
@@ -1218,7 +1383,7 @@ public class WhellContoll : MonoBehaviour
 
     private float DownshiftBlip(float rpm)
     {
-        if (selectedGear <= 0 || selectedGear >= Gear)
+        if (selectedGear <= 0 || (Gear != 0 && selectedGear >= Gear))
             return 0f;
 
         float roadWheelRpm = Mathf.Max(0f, forwardSpeedMS) / (wheels[RearLeft].radius * RpmToRad);
@@ -1253,7 +1418,7 @@ public class WhellContoll : MonoBehaviour
             Mathf.InverseLerp(steerReduceStartKmh, Mathf.Max(topSpeedKmh, steerReduceStartKmh + 1f), SpeedKmh));
         float roadLimit = Mathf.Atan(23f * wheelbase / Mathf.Max(1f, speedMS * speedMS)) * Mathf.Rad2Deg + 2f;
         // Give the driver more rack travel while steering into a slide.
-        if (steerSmooth * slipAngle > 0f)
+        if (!InReverse && steerSmooth * slipAngle > 0f)
             roadLimit = Mathf.Lerp(roadLimit, maxSteer, 0.55f * Mathf.InverseLerp(8f, 34f, Mathf.Abs(slipAngle)));
         float target = steerSmooth * Mathf.Min(maxSteer * speedFactor, roadLimit) + CounterSteer();
         target = Mathf.Clamp(target, -maxSteer, maxSteer);
@@ -1272,7 +1437,7 @@ public class WhellContoll : MonoBehaviour
     // Set counterSteerAssist to 0 to turn it off.
     private float CounterSteer()
     {
-        if (counterSteerAssist <= 0f) return 0f;
+        if (InReverse || counterSteerAssist <= 0f) return 0f;
 
         float speedGate = Mathf.InverseLerp(counterSteerMinKmh, counterSteerMinKmh * 2f + 1f, SpeedKmh);
         if (speedGate <= 0f) return 0f;
@@ -1459,7 +1624,10 @@ public class WhellContoll : MonoBehaviour
         EngineThrottle = EngineTorqueNm = 0f;
         reverseSelected = false;
         reverseHoldTime = driveContactTime = 0f;
-        Gear = selectedGear = 1;
+        Gear = selectedGear = 0;
+        neutralRequested = manualNeutral = false;
+        driveSupport = 1f;
+        stoppedIdleTime = downshiftDelay = 0f;
         queuedShift = 0;
         filteredWheelRpm = 0f;
         reengagingAfterUpshift = false;
@@ -1520,7 +1688,7 @@ public class WhellContoll : MonoBehaviour
             "Drift time: " + DriftDuration.ToString("0.0") + " s  (last " + lastDriftDuration.ToString("0.0") + " s)\n" +
             "Grip front: " + frontGripFactor.ToString("0.00") + "   rear: " + rearGripFactor.ToString("0.00") + "\n" +
             "Throttle: " + throttleInput.ToString("0.00") + "   Handbrake: " + (handbrakeHeld ? "ON" : "off") + "   TC: " + tractionCut.ToString("0.00") + "\n" +
-            "Gear: " + (Gear < 0 ? "R" : Gear.ToString()) + "   RPM: " + EngineRpm.ToString("0") + "\n" +
+            "Gear: " + (Gear < 0 ? "R" : Gear == 0 ? "N" : Gear.ToString()) + "   RPM: " + EngineRpm.ToString("0") + "\n" +
             "Steering wheel: " + (steerAngle * SteeringRatio).ToString("0") + " deg\n" +
             "Wheel slip FL/FR/RL/RR: " +
             slipData[0].slip01.ToString("0.0") + " " + slipData[1].slip01.ToString("0.0") + " " +

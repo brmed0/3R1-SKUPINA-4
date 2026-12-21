@@ -1903,7 +1903,7 @@ Camera:
     width: 1
     height: 1
   near clip plane: 0.3
-  far clip plane: 1000
+  far clip plane: 550
   field of view: 60
   orthographic: 0
   orthographic size: 5
@@ -1979,14 +1979,19 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::FollowCamera
   target: {fileID: 543450653283814194}
-  distance: 12
-  height: 3.9
-  lookHeight: 1
-  positionSmoothing: 10
-  rotationSmoothing: 3
+  distance: 5.3
+  height: 2.25
+  lookHeight: 0.95
+  chaseLookAhead: 2.5
+  chaseFullFovKmh: 170
+  rigidChaseScale: 0.9
+  positionSmoothing: 13
+  rotationSmoothing: 6
   baseFov: 60
-  fovBoost: 10
-  speedForMaxFov: 25
+  fovBoost: 12
+  speedForMaxFov: 45
+  highSpeedPullback: 0.3
+  vibrationDegrees: 0.16
 --- !u!1 &128905097
 GameObject:
   m_ObjectHideFlags: 0
@@ -5938,7 +5943,7 @@ Terrain:
   m_TreeMaximumFullLODCount: 50
   m_DetailObjectDistance: 60
   m_DetailObjectDensity: 1
-  m_HeightmapPixelError: 2
+  m_HeightmapPixelError: 4
   m_SplatMapDistance: 1000
   m_HeightmapMinimumLODSimplification: 0
   m_HeightmapMaximumLOD: 0

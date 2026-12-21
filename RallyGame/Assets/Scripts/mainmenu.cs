@@ -5,7 +5,7 @@ public class MainMenu : MonoBehaviour
 {
     public void PlayGame()
     {
-        SceneManager.LoadScene("randomshit");
+        SceneManager.LoadScene("Pine Ridge");
     }
 
     public void QuitGame()

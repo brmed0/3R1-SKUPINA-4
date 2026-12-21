@@ -18,6 +18,8 @@ public class FollowCamera : MonoBehaviour
     [Tooltip("Speed where the chase lens reaches its widest angle. Zero uses the shared speed setting.")]
     [SerializeField, Min(0f)] private float chaseFullFovKmh;
 
+    [SerializeField, Range(0.75f, 1f)] private float rigidChaseScale = 1f;
+
     [Header("Smoothing")]
     [Tooltip("Higher = camera sticks to its spot more tightly.")]
     [SerializeField] private float positionSmoothing = 10f;
@@ -42,7 +44,7 @@ public class FollowCamera : MonoBehaviour
     private AudioSource windSource;
 
     [Header("Hood view")]
-    [Tooltip("The positioned hood camera. If empty, use Camera (2) in this scene.")]
+    [Tooltip("The positioned hood camera. Defaults to Camera (2), then the built-in hood position.")]
     [SerializeField] private Camera hoodCamera;
     [Tooltip("Cycle views with C or Gamepad Y/Triangle. Hold Shift+C to choose a different view at random.")]
     [SerializeField] private KeyCode switchViewKey = KeyCode.C;
@@ -85,7 +87,6 @@ public class FollowCamera : MonoBehaviour
     private View currentView = View.Normal;
     private bool IsMounted => currentView == View.Hood || currentView == View.Bumper || currentView == View.Roof || currentView == View.Interior;
     private float chaseNearClip;
-    private float chaseFov;
     private Transform chaseParent;
     private float currentYaw;
     private float chaseAnchorHeight;
@@ -239,6 +240,8 @@ public class FollowCamera : MonoBehaviour
             return;
         }
 
+        float lens = ChaseLensFraction();
+        cam.fieldOfView = baseFov + fovBoost * lens;
         if (currentView == View.Chase)
         {
             PlaceRigidChase();
@@ -249,10 +252,11 @@ public class FollowCamera : MonoBehaviour
 
         // Start right behind the car instead of flying in from wherever the camera was.
         chaseAnchorHeight = target.position.y;
-        sightline = Vector3.zero;
-        chaseOffset = GetChaseOffset();
-        transform.position = target.position + chaseOffset;
-        transform.LookAt(target.position + Vector3.up * lookHeight);
+        sightline = target.forward * (chaseLookAhead * Mathf.Lerp(0.25f, 1f, lens));
+        chaseOffset = GetChaseOffset(highSpeedPullback * SpeedIntensity());
+        Vector3 anchor = target.position - Vector3.up * (0.28f * lens);
+        transform.position = anchor + chaseOffset;
+        transform.LookAt(anchor + Vector3.up * lookHeight + sightline);
     }
 
     private void Update()
@@ -336,37 +340,26 @@ public class FollowCamera : MonoBehaviour
 
     private void CycleView(bool random)
     {
-        View next = currentView;
-        bool hasHood = hoodCamera != null && hoodCamera != cam;
         int viewCount = (int)View.Interior + 1;
-        int available = viewCount - (hasHood ? 0 : 1);
-        int steps = random ? Random.Range(1, available) : 1;
-        for (int i = 0; i < steps; i++)
-        {
-            next = (View)(((int)next + 1) % viewCount);
-            if (next == View.Hood && !hasHood) next = View.Bumper;
-        }
-
-        SelectView(next);
+        int steps = random ? Random.Range(1, viewCount) : 1;
+        SelectView((View)(((int)currentView + steps) % viewCount));
     }
 
     private void SelectView(View next)
     {
-        if (next == currentView || (next == View.Hood && (hoodCamera == null || hoodCamera == cam))) return;
+        if (next == currentView) return;
         bool wasMounted = IsMounted;
         currentView = next;
         if (!wasMounted && IsMounted)
         {
             chaseParent = transform.parent;
             chaseNearClip = cam.nearClipPlane;
-            chaseFov = cam.fieldOfView;
             transform.SetParent(target, true);
         }
         else if (wasMounted && !IsMounted)
         {
             transform.SetParent(chaseParent, true);
             cam.nearClipPlane = chaseNearClip;
-            cam.fieldOfView = chaseFov;
         }
         SnapToTarget();
     }
@@ -375,7 +368,7 @@ public class FollowCamera : MonoBehaviour
     {
         Camera mountCam = currentView == View.Hood ? hoodCamera :
             currentView == View.Roof ? roofCamera : currentView == View.Interior ? interiorCamera : null;
-        if (mountCam != null)
+        if (mountCam != null && mountCam != cam)
         {
             transform.SetPositionAndRotation(mountCam.transform.position, mountCam.transform.rotation);
             if (currentView == View.Interior)
@@ -390,6 +383,15 @@ public class FollowCamera : MonoBehaviour
             transform.SetLocalPositionAndRotation(interiorPosition, Quaternion.Euler(interiorRotation) * Quaternion.Euler(lookPitch, lookYaw, 0f));
             cam.nearClipPlane = 0.05f;
             cam.fieldOfView = interiorFov;
+            return;
+        }
+
+        // Keep key 3 available on stages without a separate hood mount.
+        if (currentView == View.Hood)
+        {
+            transform.SetLocalPositionAndRotation(new Vector3(0f, 0.88f, 0.97f), Quaternion.Euler(5f, 0f, 0f));
+            cam.nearClipPlane = 0.035f;
+            cam.fieldOfView = 65f;
             return;
         }
 
@@ -437,6 +439,10 @@ public class FollowCamera : MonoBehaviour
             if (windSource != null) windSource.volume = 0f;
             return;
         }
+        // A stage restart or recovery can move the car across the map in one frame.
+        if ((target.position - lastTargetPosition).sqrMagnitude > 100f)
+            SnapToTarget();
+
         float speed = vehicleBody != null ? vehicleBody.linearVelocity.magnitude :
             Vector3.Distance(target.position, lastTargetPosition) / dt;
         lastTargetPosition = target.position;
@@ -446,8 +452,7 @@ public class FollowCamera : MonoBehaviour
         accelerationLoad = Mathf.Lerp(accelerationLoad, load, 1f - Mathf.Exp(-5f * dt));
         previousSpeed = smoothedSpeed;
         PeripheralBlur = peripheralBlurStrength * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(10f, 48f, smoothedSpeed));
-        float speedFraction = Mathf.Clamp01(smoothedSpeed / Mathf.Max(1f, speedForMaxFov));
-        float intensity = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.35f, 1f, speedFraction));
+        float intensity = SpeedIntensity();
         float airflow = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(8f, 50f, smoothedSpeed));
         if (windSource != null)
         {
@@ -459,9 +464,7 @@ public class FollowCamera : MonoBehaviour
             else if (windSource.volume <= 0.001f && windSource.isPlaying)
                 windSource.Stop();
         }
-        float lensFraction = chaseFullFovKmh > 0f
-            ? Mathf.SmoothStep(0f, 1f, smoothedSpeed * 3.6f / chaseFullFovKmh)
-            : speedFraction;
+        float lensFraction = ChaseLensFraction();
         float streakAmount = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(15f, 48f, smoothedSpeed));
         if (streaks != null)
             streaks.Advance(speedStreakStrength * streakAmount * 0.30f, dt);
@@ -518,10 +521,16 @@ public class FollowCamera : MonoBehaviour
         transform.Rotate(new Vector3(pitch, yaw * 0.55f, 0f) * shake);
     }
 
+    private float SpeedFraction => Mathf.Clamp01(smoothedSpeed / Mathf.Max(1f, speedForMaxFov));
+    private float SpeedIntensity() => Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.35f, 1f, SpeedFraction));
+    private float ChaseLensFraction() => chaseFullFovKmh > 0f
+        ? Mathf.SmoothStep(0f, 1f, smoothedSpeed * 3.6f / chaseFullFovKmh)
+        : SpeedFraction;
+
     private void PlaceRigidChase()
     {
         // Follow the chassis heading and the slope immediately, keeping the horizon level.
-        transform.position = target.position - target.forward * distance + Vector3.up * height;
+        transform.position = target.position - target.forward * (distance * rigidChaseScale) + Vector3.up * (height * rigidChaseScale);
         transform.LookAt(target.position + Vector3.up * lookHeight, Vector3.up);
     }
 
@@ -529,7 +538,10 @@ public class FollowCamera : MonoBehaviour
     {
         Quaternion yawOnly = Quaternion.Euler(0f, currentYaw, 0f);
         bool far = currentView == View.FarChase;
-        return yawOnly * Vector3.back * (distance + pullback + (far ? 2.8f : 0f)) +
-            Vector3.up * (height + (far ? 1.15f : 0f));
+        float trail = distance + pullback + (far ? 2.8f : 0f);
+        // Keep the lens above the road on descents and follow the grade on climbs.
+        float grade = Mathf.Clamp(target.forward.y, -0.25f, 0.25f);
+        return yawOnly * Vector3.back * trail +
+            Vector3.up * (height + (far ? 1.15f : 0f) - trail * grade * 0.85f);
     }
 }
