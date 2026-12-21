@@ -38,6 +38,7 @@ public sealed class RallyPauseMenu : MonoBehaviour
     RenderTexture snapshot;
     Material pauseBlur;
     Coroutine capture;
+    int captureStarted;
     Canvas hud;
 
     void OnEnable()
@@ -122,6 +123,10 @@ public sealed class RallyPauseMenu : MonoBehaviour
         overlay.gameObject.SetActive(true);
         overlay.blocksRaycasts = true;
         overlay.alpha = fade = 0;
+        // The Game view may be hidden or have no frame available to blur.
+        // Leave the menu legible even if the capture never completes.
+        backdrop.color = new Color(.028f, .039f, .055f, .48f);
+        captureStarted = Time.frameCount;
         capture = StartCoroutine(CaptureFrame());
     }
 
@@ -207,6 +212,7 @@ public sealed class RallyPauseMenu : MonoBehaviour
                 RenderTexture.ReleaseTemporary(horizontal);
             }
             backdrop.texture = snapshot = frame;
+            backdrop.color = new Color(.82f, .84f, .88f, 1);
         }
         finally
         {
@@ -257,7 +263,15 @@ public sealed class RallyPauseMenu : MonoBehaviour
 
     void LateUpdate()
     {
-        if (!overlay.gameObject.activeSelf || capture != null) return;
+        if (!overlay.gameObject.activeSelf) return;
+        if (capture != null)
+        {
+            // WaitForEndOfFrame can stall when Unity stops painting the Game view.
+            if (Time.frameCount - captureStarted < 2) return;
+            StopCoroutine(capture);
+            capture = null;
+            if (hud) hud.enabled = true;
+        }
         float dt = Time.unscaledDeltaTime;
         fade = Mathf.MoveTowards(fade, paused ? 1 : 0, dt / Duration);
         overlay.alpha = fade;
