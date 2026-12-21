@@ -55,10 +55,10 @@ public class FollowCamera : MonoBehaviour
     [Tooltip("Optional. Leave empty to use the driver-eye settings below (or a camera named Interior if one exists).")]
     [SerializeField] private Camera interiorCamera;
     [Tooltip("Driver's eye position in car-local metres: x = left/right, y = up, z = forward.")]
-    [SerializeField] private Vector3 interiorPosition = new Vector3(-0.35f, 1.15f, 0.2f);
+    [SerializeField] private Vector3 interiorPosition = new Vector3(-0.34f, 0.916f, -0.043f);
     [Tooltip("Look direction in degrees: x = pitch (down is positive), y = turn.")]
-    [SerializeField] private Vector3 interiorRotation = Vector3.zero;
-    [SerializeField, Range(40f, 100f)] private float interiorFov = 70f;
+    [SerializeField] private Vector3 interiorRotation = new Vector3(7.77f, 0f, 0f);
+    [SerializeField, Range(40f, 100f)] private float interiorFov = 75f;
 
     [Header("Interior look-around (hold right mouse button)")]
     [Tooltip("How far you can turn your head left and right, in degrees.")]
@@ -78,6 +78,7 @@ public class FollowCamera : MonoBehaviour
     private RallySpeedStreaks streaks;
     private Rigidbody vehicleBody;
     private Camera cam;
+    private G36Mirrors mirrors;
     private InputActionMap cameraActions;
     private InputAction cameraCycleAction;
     private enum View { Normal, Chase, Hood, Bumper, Roof, FarChase, Interior }
@@ -122,6 +123,7 @@ public class FollowCamera : MonoBehaviour
         }
 
         vehicleBody = target.GetComponentInParent<Rigidbody>();
+        mirrors = target.GetComponentInChildren<G36Mirrors>();
 
         if (hoodCamera == null) hoodCamera = FindSceneCamera("Camera(2)");
         if (roofCamera == null) roofCamera = FindSceneCamera("Roof");
@@ -212,6 +214,7 @@ public class FollowCamera : MonoBehaviour
 
     private void OnDisable()
     {
+        if (mirrors) mirrors.Hide();
         if (lookingAround)
         {
             lookingAround = false;
@@ -419,7 +422,13 @@ public class FollowCamera : MonoBehaviour
     }
 #endif
 
-    private void LateUpdate() => UpdateView(Time.deltaTime);
+    private void LateUpdate()
+    {
+        UpdateView(Time.deltaTime);
+        if (!mirrors) return;
+        if (currentView == View.Interior && cam.isActiveAndEnabled) mirrors.Show(cam);
+        else mirrors.Hide();
+    }
 
     private void UpdateView(float dt)
     {

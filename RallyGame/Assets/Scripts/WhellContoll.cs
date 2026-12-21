@@ -340,6 +340,9 @@ public class WhellContoll : MonoBehaviour
     public float MaxRpm => EngineLimitRpm;
     public int Gear { get; private set; } = 1;
     public bool IsShifting => shiftTimeRemaining > 0f;
+    internal int ShiftTarget => IsShifting ? selectedGear : Gear;
+    private float ShiftInterval => reengagingAfterUpshift ? shiftDuration * 0.75f : shiftDuration;
+    internal float ShiftProgress => IsShifting ? Mathf.Clamp01(1f - shiftTimeRemaining / ShiftInterval) : 1f;
     public float Throttle => appliedThrottle;
     public float EngineThrottle { get; private set; }
     public float Brake => brakePedal;
@@ -1010,7 +1013,7 @@ public class WhellContoll : MonoBehaviour
         reengagingAfterUpshift = Gear > 0 && gear > Gear;
         selectedGear = gear;
         // Start clutch take-up during the last quarter of the upshift to preserve acceleration.
-        shiftTimeRemaining = reengagingAfterUpshift ? shiftDuration * 0.75f : shiftDuration;
+        shiftTimeRemaining = ShiftInterval;
         clutchEngagement = 0f;
     }
 
