@@ -4,6 +4,10 @@ using UnityEngine;
 public sealed class PineRidgeStageClock : MonoBehaviour
 {
     [SerializeField] private Transform car;
+    [SerializeField] private UnityEngine.UI.Image distanceFill;
+    private Vector3[] centerline;
+    private float[] distances;
+    private float startDistance, finishDistance;
     [SerializeField] private Transform startLine;
     [SerializeField] private Transform finishLine;
     [SerializeField] private StopwatchTimer timer;
@@ -33,6 +37,26 @@ public sealed class PineRidgeStageClock : MonoBehaviour
     public float ElapsedSeconds => timer != null ? timer.ElapsedSeconds : 0f;
     public float? BestSeconds { get; private set; }
 
+    private void OnEnable()
+    {
+        // Older open scenes may still have the original unbound HUD.
+        if (!distanceFill && timer)
+        {
+            var canvas = timer.GetComponentInParent<Canvas>();
+            var fill = canvas ? canvas.transform.Find("Distance Bar/Fill") : null;
+            if (fill) distanceFill = fill.GetComponent<UnityEngine.UI.Image>();
+        }
+        if (!distanceFill || !road) return;
+        var bar = (RectTransform)distanceFill.transform.parent;
+        bar.anchorMin = bar.anchorMax = new Vector2(.5f, 1f);
+        bar.anchoredPosition = new Vector2(bar.anchoredPosition.x, -10f);
+        var scale = bar.localScale;
+        scale.y = .08f;
+        bar.localScale = scale;
+        distanceFill.fillOrigin = (int)UnityEngine.UI.Image.OriginHorizontal.Left;
+        if (road.sharedMesh && road.sharedMesh.isReadable) PrepareDistances();
+    }
+
     private void Start()
     {
         if (car == null || startLine == null || finishLine == null || timer == null || road == null || wheels == null || wheels.Length != 4)
@@ -41,6 +65,49 @@ public sealed class PineRidgeStageClock : MonoBehaviour
             return;
         }
         if (!initialized) ResetRun();
+    }
+
+    private void PrepareDistances()
+    {
+        Mesh mesh = road.sharedMesh;
+        int width = mesh.name == "Road Mesh" ? 8 : 3;
+        Vector3[] vertices = mesh.vertices;
+        int count = vertices.Length / width;
+        centerline = new Vector3[count];
+        distances = new float[count];
+        for (int i = 0; i < count; i++)
+        {
+            int middle = i * width + width / 2;
+            centerline[i] = road.transform.TransformPoint((vertices[middle] + vertices[middle - 1 + width % 2]) * .5f);
+            if (i > 0) distances[i] = distances[i - 1] + Vector3.Distance(centerline[i], centerline[i - 1]);
+        }
+        startDistance = GateDistance(startLine);
+        finishDistance = GateDistance(finishLine);
+    }
+
+    private float GateDistance(Transform gate)
+    {
+        float closest = float.PositiveInfinity, result = 0f;
+        for (int i = 0; i < centerline.Length - 1; i++)
+        {
+            Vector3 delta = centerline[i + 1] - centerline[i];
+            float t = Mathf.Clamp01(Vector3.Dot(gate.position - centerline[i], delta) / Mathf.Max(.0001f, delta.sqrMagnitude));
+            float error = (centerline[i] + delta * t - gate.position).sqrMagnitude;
+            if (error >= closest) continue;
+            closest = error;
+            result = Mathf.Lerp(distances[i], distances[i + 1], t);
+        }
+        return result;
+    }
+
+    private void UpdateProgress(RaycastHit hit)
+    {
+        if (!distanceFill || centerline == null || centerline.Length < 2) return;
+        // Both stage collision meshes have two strips of two triangles per row.
+        int i = Mathf.Clamp(hit.triangleIndex / 4, 0, centerline.Length - 2);
+        Vector3 tangent = (centerline[i + 1] - centerline[i]).normalized;
+        float along = distances[i] + Vector3.Dot(car.position - centerline[i], tangent);
+        distanceFill.fillAmount = Mathf.InverseLerp(startDistance, finishDistance, along);
     }
 
     public void ResetRun()
@@ -53,6 +120,7 @@ public sealed class PineRidgeStageClock : MonoBehaviour
         wasOutside = excursionCharged = false;
         CheckpointsCleared = 0;
         PenaltySeconds = 0f;
+        if (distanceFill) distanceFill.fillAmount = 0f;
         timer.StopTimer();
         timer.ResetTimer();
         if (penaltyText != null) penaltyText.transform.parent.gameObject.SetActive(false);
@@ -150,6 +218,7 @@ public sealed class PineRidgeStageClock : MonoBehaviour
         {
             Running = false;
             Finished = true;
+            if (distanceFill) distanceFill.fillAmount = 1f;
             MissedCheckpoint = CheckpointsCleared != CheckpointCount;
             if (MissedCheckpoint) timer.SetMessage("DNF");
             else if (!BestSeconds.HasValue || total < BestSeconds.Value)
@@ -176,6 +245,7 @@ public sealed class PineRidgeStageClock : MonoBehaviour
             if (road.Raycast(new Ray(hub + Vector3.up * 2f, Vector3.down), out RaycastHit contact, Mathf.Infinity))
             {
                 lastRoadPoint = contact.point;
+                UpdateProgress(contact);
                 outside = false;
                 break;
             }

@@ -30,9 +30,9 @@ Shader "G36/Live Mirrors"
                 float side = abs(positionOS.x) > 0.5 ? sign(positionOS.x) : 0;
                 float2 extent = side == 0 ? float2(0.52, 0.13) : float2(0.32, 0.24);
                 float2 p = (uv * 2 - 1) * extent;
-                // Rotate each side view 20 degrees outwards in the shared panorama.
-                float s = side * 0.34202;
-                float c = side == 0 ? 1 : 0.93969;
+                // Aim the passenger mirror closer to the lane, retaining a view of the verge.
+                float s = side > 0 ? 0.156434 : side * 0.34202;
+                float c = side > 0 ? 0.987688 : (side == 0 ? 1 : 0.93969);
                 o.ray = float3(c * p.x + s, p.y, c - s * p.x);
                 return o;
             }

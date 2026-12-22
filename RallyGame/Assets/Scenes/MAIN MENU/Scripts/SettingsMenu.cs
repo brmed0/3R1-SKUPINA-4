@@ -57,6 +57,7 @@ public class SettingsMenu : MonoBehaviour
 
     // Opening the panel shows the last saved values (unsaved changes are dropped)
     void OnEnable() => Load();
+    public void CancelChanges() => Load();
 
     void BuildResolutionList()
     {
