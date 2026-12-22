@@ -475,7 +475,7 @@ public class WhellContoll : MonoBehaviour
 
     private void OnDisable()
     {
-        StopImpact();
+        StopVibration();
         if (drivingActions != null)
             drivingActions.Disable();
 
@@ -811,15 +811,37 @@ public class WhellContoll : MonoBehaviour
         resetAction.AddBinding("<Gamepad>/select");
     }
 
-    [SerializeField, Range(0f, 1f)] private float impactVibration = .85f;
-    private Gamepad impactPad;
-    private float impactEnd, impactPower;
+    [Serializable]
+    private class VibrationEffect
+    {
+        public bool enabled = true;
+        [Range(0f, 1f)] public float strength;
+        public VibrationEffect(float level) { strength = level; }
+        public float Level => enabled ? strength : 0f;
+    }
+
+    [Header("Controller Vibration")]
+    [SerializeField] private bool vibrationEnabled = true;
+    [SerializeField, Range(0f, 1f)] private float vibrationStrength = .65f;
+    [SerializeField] private VibrationEffect gravel = new VibrationEffect(.15f);
+    [SerializeField] private VibrationEffect gearChanges = new VibrationEffect(.24f);
+    [SerializeField] private VibrationEffect jumpLandings = new VibrationEffect(.48f);
+    [SerializeField] private VibrationEffect gripLoss = new VibrationEffect(.23f);
+    [SerializeField] private VibrationEffect heavyBraking = new VibrationEffect(.25f);
+    [SerializeField] private VibrationEffect collisions = new VibrationEffect(.7f);
+
+    private Gamepad rumblePad;
+    private float impactEnd, impactPower, landingEnd, landingPower, shiftEnd;
+    private float airTime, fallSpeed, nextRumble;
+    private bool hadGround, motorsRunning;
+    private int gravelWheels;
+    private readonly Collider[] lastSurface = new Collider[4];
+    private readonly bool[] onGravel = new bool[4];
 
     private void OnCollisionEnter(Collision hit)
     {
-        Gamepad pad = Gamepad.current;
-        if (!isActiveAndEnabled || pad == null || impactVibration <= 0f ||
-            Time.timeScale == 0f || !Application.isFocused) return;
+        if (!isActiveAndEnabled || !vibrationEnabled || Gamepad.current == null ||
+            collisions.Level <= 0f || Time.timeScale == 0f || !Application.isFocused) return;
 
         // Measure closing speed into the obstacle, not speed along a rail.
         float speed = 0f;
@@ -831,30 +853,89 @@ public class WhellContoll : MonoBehaviour
         }
         if (speed < 1.4f) return;
         float severity = Mathf.InverseLerp(1.4f, 16f, speed);
-        float power = impactVibration * Mathf.Lerp(.22f, 1f, severity);
-        if (impactPad == pad && Time.unscaledTime < impactEnd && power <= impactPower) return;
-        if (impactPad != pad) StopImpact();
-        impactPad = pad;
+        float power = Mathf.Lerp(.22f, 1f, severity);
+        if (Time.unscaledTime < impactEnd && power <= impactPower) return;
         impactPower = power;
-        impactEnd = Time.unscaledTime + Mathf.Lerp(.09f, .34f, severity);
-        pad.SetMotorSpeeds(power, power * .72f);
+        impactEnd = Time.unscaledTime + Mathf.Lerp(.09f, .29f, severity);
     }
 
-    private void StopImpact()
+    private void TrackLanding(float dt)
     {
-        if (impactPad != null && impactPad.added) impactPad.SetMotorSpeeds(0f, 0f);
-        impactPad = null;
+        if (groundedCount == 0)
+        {
+            if (hadGround)
+            {
+                airTime += dt;
+                fallSpeed = Mathf.Max(fallSpeed, -Velocity.y);
+            }
+            return;
+        }
+        if (airTime > .12f && fallSpeed > 1.5f && jumpLandings.enabled)
+        {
+            landingPower = Mathf.Lerp(.25f, 1f, Mathf.InverseLerp(1.5f, 8f, fallSpeed));
+            landingEnd = Time.unscaledTime + .19f;
+        }
+        hadGround = true;
+        airTime = fallSpeed = 0f;
+    }
+
+    private void UpdateVibration()
+    {
+        Gamepad pad = Gamepad.current;
+        if (rumblePad != null && rumblePad != pad) StopVibration();
+        if (!vibrationEnabled || vibrationStrength <= 0f || pad == null ||
+            !Application.isFocused || Time.timeScale == 0f)
+        {
+            StopVibration();
+            return;
+        }
+        float now = Time.unscaledTime;
+        if (now < nextRumble) return;
+        nextRumble = now + .025f;
+
+        float impact = now < impactEnd ? collisions.Level * impactPower : 0f;
+        float landing = jumpLandings.Level * landingPower * Mathf.Clamp01((landingEnd - now) / .16f);
+        float shift = now < shiftEnd ? gearChanges.Level : 0f;
+        float low = Mathf.Max(impact, Mathf.Max(landing, shift));
+        float high = Mathf.Max(impact * .72f, shift * .55f);
+        if (groundedCount > 0 && speedMS > 2f)
+        {
+            float moving = Mathf.InverseLerp(2f, 9f, speedMS);
+            float texture = gravel.Level * (gravelWheels * .25f) * moving;
+            if (texture > 0f)
+                high = Mathf.Max(high, texture * (.35f + .65f * Mathf.PerlinNoise(DistanceMeters * 1.3f, .7f)));
+            float sliding = Mathf.Max(squealVolume, Mathf.InverseLerp(7f, 22f, AbsSlipAngle));
+            low = Mathf.Max(low, gripLoss.Level * moving * sliding);
+            if (brakePedal > .68f && Mathf.Repeat(now, .125f) < .065f)
+                high = Mathf.Max(high, heavyBraking.Level * moving * Mathf.InverseLerp(.68f, 1f, brakePedal));
+        }
+
+        // Mix by peak rather than summing overlapping effects.
+        bool active = Mathf.Max(low, high) * vibrationStrength > .01f;
+        if (active || motorsRunning)
+        {
+            rumblePad = pad;
+            pad.SetMotorSpeeds(active ? low * vibrationStrength : 0f, active ? high * vibrationStrength : 0f);
+            motorsRunning = active;
+        }
+    }
+
+    private void StopVibration()
+    {
+        if (motorsRunning && rumblePad != null && rumblePad.added) rumblePad.SetMotorSpeeds(0f, 0f);
+        rumblePad = null;
+        motorsRunning = hadGround = false;
+        impactEnd = landingEnd = shiftEnd = airTime = fallSpeed = nextRumble = 0f;
     }
 
     private void OnApplicationFocus(bool focused)
     {
-        if (!focused) StopImpact();
+        if (!focused) StopVibration();
     }
 
     private void Update()
     {
-        if (impactPad != null && (Time.timeScale == 0f || Time.unscaledTime >= impactEnd ||
-            impactPad != Gamepad.current || !impactPad.added)) StopImpact();
+        UpdateVibration();
         bool cross = handbrakeAction.IsPressed();
         if (!cross) waitForHandbrakeRelease = false;
         if (Time.timeScale == 0f) return;
@@ -887,6 +968,7 @@ public class WhellContoll : MonoBehaviour
         DistanceMeters += speedMS * dt;
         UpdateDriftState(dt);           // IsDrifting, duration, events
         UpdateWheelSlip(dt);            // per-wheel slip + load, events, squeal
+        TrackLanding(dt);
         ApplyThrottleAndBrakes(dt);
         ApplySteering(dt);              // smoothed, speed-sensitive steering + counter-steer
         UpdateFrontGrip(dt);            // tire grip from load + combined slip
@@ -968,6 +1050,7 @@ public class WhellContoll : MonoBehaviour
     private void UpdateWheelSlip(float dt)
     {
         float maxSlip = 0f;
+        gravelWheels = 0;
         groundedCount = 0;   // used so rolling resistance stops when airborne
 
         for (int i = 0; i < 4; i++)
@@ -976,6 +1059,14 @@ public class WhellContoll : MonoBehaviour
 
             if (wheels[i].GetGroundHit(out WheelHit hit))
             {
+                // Only inspect surface names when the wheel changes collider.
+                if (hit.collider != lastSurface[i])
+                {
+                    lastSurface[i] = hit.collider;
+                    onGravel[i] = hit.collider != null &&
+                        hit.collider.name.IndexOf("gravel", StringComparison.OrdinalIgnoreCase) >= 0;
+                }
+                if (onGravel[i]) gravelWheels++;
                 d.grounded = true;
                 groundedCount++;
                 d.forwardSlip = hit.forwardSlip;
@@ -1237,6 +1328,8 @@ public class WhellContoll : MonoBehaviour
                 // Only delay the opposite automatic shift. Manual requests
                 // and another full-throttle upshift stay responsive.
                 downshiftDelay = selectedGear > Gear && Gear > 0 ? 0.85f : 0f;
+                if (Gear != selectedGear && selectedGear != 0 && gearChanges.enabled)
+                    shiftEnd = Time.unscaledTime + .085f;
                 Gear = selectedGear;
                 shiftCooldown = 0.22f;
             }
@@ -1656,7 +1749,7 @@ public class WhellContoll : MonoBehaviour
     public void ResetVehiclePose(Vector3 position, Quaternion rotation)
     {
         if (rb == null || wheels == null) return;
-        StopImpact();
+        StopVibration();
         transform.SetPositionAndRotation(position, rotation);
         rb.position = position;
         rb.rotation = rotation;
