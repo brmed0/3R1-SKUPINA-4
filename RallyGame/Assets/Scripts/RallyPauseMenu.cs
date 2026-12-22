@@ -75,23 +75,30 @@ public sealed class RallyPauseMenu : MonoBehaviour
     void Update()
     {
         var key = Keyboard.current;
-        if (key != null && key.escapeKey.wasPressedThisFrame)
+        var pad = Gamepad.current;
+        if (key?.escapeKey.wasPressedThisFrame == true || pad?.startButton.wasPressedThisFrame == true
+            || (paused && pad?.buttonEast.wasPressedThisFrame == true))
         {
             if (settings) ShowPage(false);
             else if (paused) RestoreGame();
             else OpenPause();
             return;
         }
-        if (!paused || key == null) return;
+        if (!paused) return;
         int count = settings ? 3 : Actions.Length;
-        if (key.upArrowKey.wasPressedThisFrame) Select((selected + count - 1) % count);
-        if (key.downArrowKey.wasPressedThisFrame) Select((selected + 1) % count);
+        if (key?.upArrowKey.wasPressedThisFrame == true || pad?.dpad.up.wasPressedThisFrame == true)
+            Select((selected + count - 1) % count);
+        if (key?.downArrowKey.wasPressedThisFrame == true || pad?.dpad.down.wasPressedThisFrame == true)
+            Select((selected + 1) % count);
         if (settings && selected < 2)
         {
-            if (key.leftArrowKey.wasPressedThisFrame) Adjust(-1);
-            if (key.rightArrowKey.wasPressedThisFrame) Adjust(1);
+            if (key?.leftArrowKey.wasPressedThisFrame == true || pad?.dpad.left.wasPressedThisFrame == true) Adjust(-1);
+            if (key?.rightArrowKey.wasPressedThisFrame == true || pad?.dpad.right.wasPressedThisFrame == true) Adjust(1);
         }
-        if (key.enterKey.wasPressedThisFrame || key.numpadEnterKey.wasPressedThisFrame)
+        bool confirm = pad?.buttonSouth.wasPressedThisFrame == true;
+        if (confirm && !settings && (selected == 0 || selected == 2))
+            FindFirstObjectByType<WhellContoll>()?.SuppressMenuConfirm();
+        if (confirm || key?.enterKey.wasPressedThisFrame == true || key?.numpadEnterKey.wasPressedThisFrame == true)
             Activate(selected);
     }
 

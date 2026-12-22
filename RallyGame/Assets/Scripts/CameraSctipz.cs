@@ -305,10 +305,13 @@ public class FollowCamera : MonoBehaviour
         }
         else
         {
-            // Ease back to centre, and start centred whenever you re-enter the view.
-            float k = currentView == View.Interior ? 1f - Mathf.Exp(-lookReturnSpeed * dt) : 1f;
-            lookYaw = Mathf.Lerp(lookYaw, 0f, k);
-            lookPitch = Mathf.Lerp(lookPitch, 0f, k);
+            // The stick sets a look angle. Releasing it returns to straight ahead.
+            bool interior = currentView == View.Interior;
+            Vector2 stick = interior && Gamepad.current != null
+                ? Gamepad.current.rightStick.ReadValue() : Vector2.zero;
+            float k = interior ? 1f - Mathf.Exp(-lookReturnSpeed * dt) : 1f;
+            lookYaw = Mathf.Lerp(lookYaw, stick.x * interiorMaxYaw, k);
+            lookPitch = Mathf.Lerp(lookPitch, -stick.y * interiorMaxPitch, k);
         }
     }
 

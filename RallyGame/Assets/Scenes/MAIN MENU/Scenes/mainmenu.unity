@@ -3994,6 +3994,8 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 60825f72a6c0a364b8833ffc927f8d47, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::MainMenu
+  playButton: {fileID: 240514232}
+  firstSetting: {fileID: 880000031}
 --- !u!1 &1274217778
 GameObject:
   m_ObjectHideFlags: 0

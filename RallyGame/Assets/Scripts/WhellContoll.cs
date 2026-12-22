@@ -127,10 +127,8 @@ public class WhellContoll : MonoBehaviour
     [SerializeField] private bool useAuthoredWheelPivots;
 
     [Header("Input (Input System gamepad + legacy keyboard)")]
-    [Tooltip("Keyboard handbrake key. Keyboard movement keeps using the existing Vertical and Horizontal axes.")]
     [SerializeField] private KeyCode handbrakeKey = KeyCode.Space;
-    [Tooltip("Legacy gamepad fallback. The Input System action also uses the east face button (B on Xbox, Circle on PlayStation).")]
-    [SerializeField] private KeyCode handbrakePadButton = KeyCode.JoystickButton1;
+    private bool waitForHandbrakeRelease;
     [Tooltip("Puts the car back on its wheels.")]
     [SerializeField] private KeyCode resetKey = KeyCode.R;
 
@@ -776,6 +774,14 @@ public class WhellContoll : MonoBehaviour
             drivingActions.Dispose();
     }
 
+    private static float AxisKeys(KeyCode positive, KeyCode altPositive, KeyCode negative, KeyCode altNegative)
+    {
+        return (Input.GetKey(positive) || Input.GetKey(altPositive) ? 1f : 0f)
+             - (Input.GetKey(negative) || Input.GetKey(altNegative) ? 1f : 0f);
+    }
+
+    public void SuppressMenuConfirm() => waitForHandbrakeRelease = true;
+
     private void CreateDrivingActions()
     {
         drivingActions = new InputActionMap("Driving");
@@ -784,18 +790,13 @@ public class WhellContoll : MonoBehaviour
         throttleAction.AddCompositeBinding("1DAxis")
             .With("Negative", "<Gamepad>/leftTrigger")
             .With("Positive", "<Gamepad>/rightTrigger");
-        throttleAction.AddBinding("<Gamepad>/leftStick/y")
-            .WithProcessor("axisDeadzone(min=0.15,max=0.95)");
 
         steeringAction = drivingActions.AddAction("Steering", InputActionType.Value, expectedControlLayout: "Axis");
         steeringAction.AddBinding("<Gamepad>/leftStick/x")
             .WithProcessor("axisDeadzone(min=0.15,max=0.95)");
-        steeringAction.AddCompositeBinding("1DAxis")
-            .With("Negative", "<Gamepad>/dpad/left")
-            .With("Positive", "<Gamepad>/dpad/right");
 
         handbrakeAction = drivingActions.AddAction("Handbrake", InputActionType.Button);
-        handbrakeAction.AddBinding("<Gamepad>/buttonEast");
+        handbrakeAction.AddBinding("<Gamepad>/buttonSouth");
 
         shiftUpAction = drivingActions.AddAction("ShiftUp", InputActionType.Button);
         shiftUpAction.AddBinding("<Gamepad>/rightShoulder");
@@ -806,18 +807,23 @@ public class WhellContoll : MonoBehaviour
         neutralAction.AddBinding("<Gamepad>/buttonWest");
 
         resetAction = drivingActions.AddAction("ResetCar", InputActionType.Button);
-        resetAction.AddBinding("<Gamepad>/start");
+        resetAction.AddBinding("<Gamepad>/select");
     }
 
     private void Update()
     {
+        bool cross = handbrakeAction.IsPressed();
+        if (!cross) waitForHandbrakeRelease = false;
         if (Time.timeScale == 0f) return;
-        // The pedals and rack already smooth these inputs in FixedUpdate.
-        float gamepadThrottle = throttleAction.ReadValue<float>();
-        float gamepadSteer = steeringAction.ReadValue<float>();
-        throttleInput = Mathf.Clamp(Mathf.Abs(gamepadThrottle) > 0.01f ? gamepadThrottle : Input.GetAxisRaw("Vertical"), -1f, 1f);
-        steerInput = Mathf.Clamp(Mathf.Abs(gamepadSteer) > 0.01f ? gamepadSteer : Input.GetAxisRaw("Horizontal"), -1f, 1f);
-        handbrakeHeld = Input.GetKey(handbrakeKey) || Input.GetKey(handbrakePadButton) || handbrakeAction.IsPressed();
+
+        // Legacy Horizontal/Vertical also read joystick axes, including left stick Y.
+        float keyboardGas = AxisKeys(KeyCode.W, KeyCode.UpArrow, KeyCode.S, KeyCode.DownArrow);
+        float keyboardSteer = AxisKeys(KeyCode.D, KeyCode.RightArrow, KeyCode.A, KeyCode.LeftArrow);
+        float pedal = throttleAction.ReadValue<float>();
+        float turn = steeringAction.ReadValue<float>();
+        throttleInput = Mathf.Abs(pedal) > 0.01f ? pedal : keyboardGas;
+        steerInput = Mathf.Abs(turn) > 0.01f ? turn : keyboardSteer;
+        handbrakeHeld = Input.GetKey(handbrakeKey) || (cross && !waitForHandbrakeRelease);
 
         if (Input.GetKeyDown(shiftUpKey) || shiftUpAction.WasPressedThisFrame()) queuedShift = 1;
         if (Input.GetKeyDown(shiftDownKey) || shiftDownAction.WasPressedThisFrame()) queuedShift = -1;
