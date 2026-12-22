@@ -18,6 +18,7 @@ public sealed class PineRidgeStageClock : MonoBehaviour
 
     private const int OffTrackPenaltySeconds = 5;
     private const double EdgeGraceSeconds = 0.3;
+    private Vector3 lastRoadPoint;
     private Vector3 gridPosition, previousPosition;
     private Quaternion gridRotation;
     private double startedAt, edgeChangedAt;
@@ -46,7 +47,7 @@ public sealed class PineRidgeStageClock : MonoBehaviour
     {
         if (car == null || timer == null) return;
         initialized = true;
-        gridPosition = previousPosition = car.position;
+        lastRoadPoint = gridPosition = previousPosition = car.position;
         gridRotation = car.rotation;
         Running = Finished = MissedCheckpoint = false;
         wasOutside = excursionCharged = false;
@@ -75,6 +76,51 @@ public sealed class PineRidgeStageClock : MonoBehaviour
         car.GetComponent<WhellContoll>().ResetVehiclePose(gridPosition, gridRotation);
         if (paceNotes != null) paceNotes.Restart();
         ResetRun();
+    }
+
+    public bool RecoverCar(WhellContoll vehicle)
+    {
+        if (!initialized || car != vehicle.transform || !road) return false;
+        Vector3 position = gridPosition;
+        Quaternion rotation = gridRotation;
+        Mesh lane = road.sharedMesh;
+        if ((Running || Finished) && lane && lane.isReadable)
+        {
+            // Pine Ridge uses three vertices per cross-section, the proving ground uses eight.
+            int width = lane.name == "Road Mesh" ? 8 : 3;
+            Vector3[] vertices = lane.vertices;
+            int rows = vertices.Length / width;
+            Vector3 Center(int row)
+            {
+                int i = row * width;
+                return road.transform.TransformPoint((vertices[i + (width - 1) / 2] + vertices[i + width / 2]) * .5f);
+            }
+
+            // Recover on the last section driven, even if a crash carries us near a different bend.
+            float best = float.PositiveInfinity;
+            int nearest = 0;
+            for (int i = 0; i < rows; i++)
+            {
+                float distance = (Center(i) - lastRoadPoint).sqrMagnitude;
+                if (distance >= best) continue;
+                best = distance;
+                nearest = i;
+            }
+            if (rows >= 3)
+            {
+                int row = Mathf.Clamp(nearest, 1, rows - 2);
+                Vector3 center = Center(row);
+                Vector3 forward = Center(row + 1) - Center(row - 1);
+                Vector3 across = road.transform.TransformVector(vertices[row * width + width - 1] - vertices[row * width]);
+                Vector3 up = Vector3.Cross(forward, across).normalized;
+                if (up.y < 0f) up = -up;
+                rotation = Quaternion.LookRotation(forward, up);
+                position = vehicle.RoadPosePosition(center, rotation);
+            }
+        }
+        vehicle.ResetVehiclePose(position, rotation);
+        previousPosition = position; // Teleporting cannot cross a timing gate.
+        return true;
     }
 
     private void FixedUpdate() => Tick(Time.fixedTimeAsDouble);
@@ -127,8 +173,9 @@ public sealed class PineRidgeStageClock : MonoBehaviour
         {
             // Project onto the stage road so a jump over the road still counts as on track.
             Vector3 hub = wheel.transform.TransformPoint(wheel.center);
-            if (road.Raycast(new Ray(hub + Vector3.up * 2f, Vector3.down), out _, Mathf.Infinity))
+            if (road.Raycast(new Ray(hub + Vector3.up * 2f, Vector3.down), out RaycastHit contact, Mathf.Infinity))
             {
+                lastRoadPoint = contact.point;
                 outside = false;
                 break;
             }

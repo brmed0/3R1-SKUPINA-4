@@ -447,6 +447,8 @@ public class WhellContoll : MonoBehaviour
     private void Awake()
     {
         rb = GetComponent<Rigidbody>();
+        // Limit the solver's push out of overlapping barriers.
+        rb.maxDepenetrationVelocity = Mathf.Min(rb.maxDepenetrationVelocity, 3f);
         wheels = new[] { frontLeft, frontRight, backLeft, backRight };
         meshes = new[] { frontLeftMesh, frontRightMesh, backLeftMesh, backRightMesh };
 
@@ -840,18 +842,35 @@ public class WhellContoll : MonoBehaviour
 
     private void OnCollisionEnter(Collision hit)
     {
-        if (!isActiveAndEnabled || !vibrationEnabled || Gamepad.current == null ||
-            collisions.Level <= 0f || Time.timeScale == 0f || !Application.isFocused) return;
-
-        // Measure closing speed into the obstacle, not speed along a rail.
+        if (!isActiveAndEnabled || Time.timeScale == 0f) return;
         float speed = 0f;
+        Vector3 wall = Vector3.zero;
         for (int i = 0; i < hit.contactCount; i++)
         {
             Vector3 normal = hit.GetContact(i).normal;
-            if (Mathf.Abs(normal.y) < .75f)
-                speed = Mathf.Max(speed, Mathf.Abs(Vector3.Dot(hit.relativeVelocity, normal)));
+            float closing = Mathf.Abs(Vector3.Dot(hit.relativeVelocity, normal));
+            if (Mathf.Abs(normal.y) >= .65f || closing <= speed) continue;
+            speed = closing;
+            wall = normal;
         }
         if (speed < 1.4f) return;
+
+        // Keep tangential momentum along rails. Soften only the kick away from the wall.
+        if (speed > 3f && hit.rigidbody == null)
+        {
+            Vector3 away = Vector3.ProjectOnPlane(wall, Vector3.up).normalized;
+            Vector3 velocity = Velocity;
+            float rebound = Vector3.Dot(velocity, away);
+            float limit = Mathf.Min(2f, speed * .12f);
+            if (rebound > limit) velocity -= away * (rebound - limit);
+            velocity.y = Mathf.Min(velocity.y, Mathf.Max(0f, preImpactVerticalSpeed) + 1.25f);
+            rb.linearVelocity = velocity;
+            Vector3 spin = rb.angularVelocity;
+            spin.y = Mathf.Clamp(spin.y, -2.7f, 2.7f);
+            rb.angularVelocity = Vector3.ClampMagnitude(spin, 3.2f);
+        }
+
+        if (!vibrationEnabled || Gamepad.current == null || collisions.Level <= 0f || !Application.isFocused) return;
         float severity = Mathf.InverseLerp(1.4f, 16f, speed);
         float power = Mathf.Lerp(.22f, 1f, severity);
         if (Time.unscaledTime < impactEnd && power <= impactPower) return;
@@ -960,8 +979,11 @@ public class WhellContoll : MonoBehaviour
     //  PHYSICS (FixedUpdate)
     // =====================================================================
 
+    private float preImpactVerticalSpeed;
+
     private void FixedUpdate()
     {
+        preImpactVerticalSpeed = Velocity.y;
         float dt = Time.fixedDeltaTime;
 
         UpdateMotion();
@@ -1743,7 +1765,25 @@ public class WhellContoll : MonoBehaviour
     // Press R to put the car back on its wheels.
     private void ResetUpright()
     {
+        var stage = FindFirstObjectByType<PineRidgeStageClock>();
+        if (stage && stage.RecoverCar(this)) return;
         ResetVehiclePose(rb.position + Vector3.up, Quaternion.Euler(0f, transform.eulerAngles.y, 0f));
+    }
+
+    public Vector3 RoadPosePosition(Vector3 center, Quaternion rotation)
+    {
+        // Put the fully extended tires just clear of the pavement, even after a rollover.
+        Vector3 axle = Vector3.zero;
+        float clearance = 0f;
+        for (int i = 0; i < wheels.Length; i++)
+        {
+            Vector3 local = Quaternion.Inverse(transform.rotation) * (WheelCenter(i) - transform.position);
+            axle += local;
+            clearance = Mathf.Max(clearance, wheels[i].radius + wheels[i].suspensionDistance - local.y);
+        }
+        axle /= wheels.Length;
+        axle.y = -clearance - .035f;
+        return center - rotation * axle;
     }
 
     public void ResetVehiclePose(Vector3 position, Quaternion rotation)
