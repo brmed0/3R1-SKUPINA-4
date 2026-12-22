@@ -475,6 +475,7 @@ public class WhellContoll : MonoBehaviour
 
     private void OnDisable()
     {
+        StopImpact();
         if (drivingActions != null)
             drivingActions.Disable();
 
@@ -810,8 +811,50 @@ public class WhellContoll : MonoBehaviour
         resetAction.AddBinding("<Gamepad>/select");
     }
 
+    [SerializeField, Range(0f, 1f)] private float impactVibration = .85f;
+    private Gamepad impactPad;
+    private float impactEnd, impactPower;
+
+    private void OnCollisionEnter(Collision hit)
+    {
+        Gamepad pad = Gamepad.current;
+        if (!isActiveAndEnabled || pad == null || impactVibration <= 0f ||
+            Time.timeScale == 0f || !Application.isFocused) return;
+
+        // Measure closing speed into the obstacle, not speed along a rail.
+        float speed = 0f;
+        for (int i = 0; i < hit.contactCount; i++)
+        {
+            Vector3 normal = hit.GetContact(i).normal;
+            if (Mathf.Abs(normal.y) < .75f)
+                speed = Mathf.Max(speed, Mathf.Abs(Vector3.Dot(hit.relativeVelocity, normal)));
+        }
+        if (speed < 1.4f) return;
+        float severity = Mathf.InverseLerp(1.4f, 16f, speed);
+        float power = impactVibration * Mathf.Lerp(.22f, 1f, severity);
+        if (impactPad == pad && Time.unscaledTime < impactEnd && power <= impactPower) return;
+        if (impactPad != pad) StopImpact();
+        impactPad = pad;
+        impactPower = power;
+        impactEnd = Time.unscaledTime + Mathf.Lerp(.09f, .34f, severity);
+        pad.SetMotorSpeeds(power, power * .72f);
+    }
+
+    private void StopImpact()
+    {
+        if (impactPad != null && impactPad.added) impactPad.SetMotorSpeeds(0f, 0f);
+        impactPad = null;
+    }
+
+    private void OnApplicationFocus(bool focused)
+    {
+        if (!focused) StopImpact();
+    }
+
     private void Update()
     {
+        if (impactPad != null && (Time.timeScale == 0f || Time.unscaledTime >= impactEnd ||
+            impactPad != Gamepad.current || !impactPad.added)) StopImpact();
         bool cross = handbrakeAction.IsPressed();
         if (!cross) waitForHandbrakeRelease = false;
         if (Time.timeScale == 0f) return;
@@ -1613,6 +1656,7 @@ public class WhellContoll : MonoBehaviour
     public void ResetVehiclePose(Vector3 position, Quaternion rotation)
     {
         if (rb == null || wheels == null) return;
+        StopImpact();
         transform.SetPositionAndRotation(position, rotation);
         rb.position = position;
         rb.rotation = rotation;

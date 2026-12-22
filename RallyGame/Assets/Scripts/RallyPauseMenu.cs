@@ -72,6 +72,27 @@ public sealed class RallyPauseMenu : MonoBehaviour
         if (overlay) Destroy(overlay.gameObject);
     }
 
+    int heldDirection;
+    float nextScroll;
+
+    int ReadMenuStep(Gamepad pad)
+    {
+        float y = pad?.leftStick.ReadValue().y ?? 0f;
+        int direction = 0;
+        if (pad != null)
+        {
+            if (pad.dpad.up.isPressed || pad.dpad.up.wasPressedThisFrame) direction = -1;
+            else if (pad.dpad.down.isPressed || pad.dpad.down.wasPressedThisFrame) direction = 1;
+            else if (y > (heldDirection == -1 ? .35f : .55f)) direction = -1;
+            else if (y < (heldDirection == 1 ? -.35f : -.55f)) direction = 1;
+        }
+        bool changed = direction != heldDirection;
+        heldDirection = direction;
+        if (direction == 0 || (!changed && Time.unscaledTime < nextScroll)) return 0;
+        nextScroll = Time.unscaledTime + (changed ? .4f : .12f);
+        return direction;
+    }
+
     void Update()
     {
         var key = Keyboard.current;
@@ -86,10 +107,10 @@ public sealed class RallyPauseMenu : MonoBehaviour
         }
         if (!paused) return;
         int count = settings ? 3 : Actions.Length;
-        if (key?.upArrowKey.wasPressedThisFrame == true || pad?.dpad.up.wasPressedThisFrame == true)
-            Select((selected + count - 1) % count);
-        if (key?.downArrowKey.wasPressedThisFrame == true || pad?.dpad.down.wasPressedThisFrame == true)
-            Select((selected + 1) % count);
+        int step = ReadMenuStep(pad);
+        if (key?.upArrowKey.wasPressedThisFrame == true) step = -1;
+        if (key?.downArrowKey.wasPressedThisFrame == true) step = 1;
+        if (step != 0) Select((selected + count + step) % count);
         if (settings && selected < 2)
         {
             if (key?.leftArrowKey.wasPressedThisFrame == true || pad?.dpad.left.wasPressedThisFrame == true) Adjust(-1);
@@ -253,6 +274,7 @@ public sealed class RallyPauseMenu : MonoBehaviour
             labels[i].text = Actions[i];
         }
         if (settings) RefreshSettings();
+        heldDirection = 0;
         selected = 0;
         slideTime = Duration;
         markerFrom = 0;
