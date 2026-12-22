@@ -71,11 +71,6 @@ public class WhellContoll : MonoBehaviour
         public const float CombinedSlipGripLoss = 0.29f;  // side grip lost on a locked / fully spinning wheel
         public const float GripResponse = 25f;           // how fast grip follows load / slip (per second)
 
-        // Traction control (optional game assist)
-        public const float TractionControl = 0.48f;       // 0 = off, 1 = cuts throttle completely when the wheels spin
-        public const float TcSlipStart = 0.11f;          // rear wheel forward slip where TC starts to cut
-        public const float TcSlipFull = 0.39f;           // rear wheel forward slip where TC cuts the most
-
         // Drift detection (only for IsDrifting + events, it does not change the physics)
         public const float DriftEnterAngle = 12f;
         public const float DriftExitAngle = 8f;
@@ -178,14 +173,6 @@ public class WhellContoll : MonoBehaviour
     [SerializeField, Range(0f, 300f)] private float lsdPreload = Defaults.LsdPreload;
     [Tooltip("Nm moved from the faster rear wheel to the slower one, per rpm of difference.")]
     [SerializeField, Range(0f, 20f)] private float lsdRamp = Defaults.LsdRamp;
-
-    [Header("Traction Control (set to 0 to turn off)")]
-    [Tooltip("Optional game assist. Zero lets the rear tires spin under power.")]
-    [SerializeField, Range(0f, 1f)] private float tractionControl = Defaults.TractionControl;
-    [Tooltip("Rear wheel forward slip where TC starts to cut.")]
-    [SerializeField, Range(0.05f, 1f)] private float tcSlipStart = Defaults.TcSlipStart;
-    [Tooltip("Rear wheel forward slip where TC cuts the most.")]
-    [SerializeField, Range(0.1f, 2f)] private float tcSlipFull = Defaults.TcSlipFull;
 
     [Header("Brakes")]
     [SerializeField] private bool antiLockBrakes = true;
@@ -404,7 +391,6 @@ public class WhellContoll : MonoBehaviour
     private bool RearAxleUnloaded => !slipData[RearLeft].grounded && !slipData[RearRight].grounded;
     private bool AutoShiftReady => automaticShifting &&
         manualShiftHold <= 0f && shiftCooldown <= 0f && !reverseSelected && Gear > 0;
-    private float tractionCut;
     private bool reengagingAfterUpshift;
     private float launchWheelTorque;
     private float engineOmega = EngineIdleRpm * RpmToRad;
@@ -501,7 +487,6 @@ public class WhellContoll : MonoBehaviour
         skidFullSlip = Mathf.Max(skidFullSlip, skidSlipThreshold + 0.1f);
 
         sidewaysSlideSlip = Mathf.Max(sidewaysSlideSlip, sidewaysPeakSlip + 0.05f);
-        tcSlipFull = Mathf.Max(tcSlipFull, tcSlipStart + 0.1f);
 
         if (Application.isPlaying && enabled && rb != null && wheels != null)
             ApplyCarSetup();
@@ -544,9 +529,6 @@ public class WhellContoll : MonoBehaviour
         combinedSlipReference = Defaults.CombinedSlipReference;
         combinedSlipGripLoss = Defaults.CombinedSlipGripLoss;
         gripResponse = Defaults.GripResponse;
-        tractionControl = Defaults.TractionControl;
-        tcSlipStart = Defaults.TcSlipStart;
-        tcSlipFull = Defaults.TcSlipFull;
         counterSteerAssist = Defaults.CounterSteerAssist;
         suspensionTravel = Defaults.SuspensionTravel;
         spinDamping = Defaults.SpinDamping;
@@ -1142,7 +1124,6 @@ public class WhellContoll : MonoBehaviour
         bool driving = upright && driveSupport > 0.5f && !handbrakeHeld && handbrakePedal < 0.1f &&
             slipData[RearLeft].grounded && slipData[RearRight].grounded;
         driveContactTime = driving ? Mathf.Min(1f, driveContactTime + dt) : 0f;
-        UpdateTractionControl(dt);
         UpdateGearbox(dt);
         ApplyDriveTorque(UpdateDrivetrain(dt, upright), upright);
 
@@ -1162,20 +1143,6 @@ public class WhellContoll : MonoBehaviour
                 (locking ? 12f : 5f) * dt);
             wheels[i].brakeTorque = service * absPressure[i] + (rear ? handbrakePedal * handbrakePower : 0f) + hold;
         }
-    }
-
-    private void UpdateTractionControl(float dt)
-    {
-        float target = 0f;
-        if (tractionControl > 0f && groundedCount > 0 && appliedThrottle > 0.05f && brakePedal < 0.1f && handbrakePedal < 0.1f)
-        {
-            float spin = Mathf.Max(Mathf.Abs(slipData[RearLeft].forwardSlip), Mathf.Abs(slipData[RearRight].forwardSlip));
-            float rearSideSlip = Mathf.Max(Mathf.Abs(slipData[RearLeft].sidewaysSlip), Mathf.Abs(slipData[RearRight].sidewaysSlip));
-            // Let the driver launch in a straight line. Trim power when rear wheelspin uses up cornering grip.
-            float cornering = Mathf.InverseLerp(0.025f, sidewaysPeakSlip, rearSideSlip);
-            target = tractionControl * cornering * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(tcSlipStart, tcSlipFull, spin));
-        }
-        tractionCut = Mathf.MoveTowards(tractionCut, target, (target > tractionCut ? 12f : 4f) * dt);
     }
 
     // Per-wheel brake torque, using the road grade rather than body pitch
@@ -1435,7 +1402,7 @@ public class WhellContoll : MonoBehaviour
                 float reverseCut = Gear < 0
                     ? Mathf.InverseLerp(reverseSpeedKmh, reverseSpeedKmh - 4f, SpeedKmh)
                     : 1f;
-                throttle = appliedThrottle * (1f - tractionCut) * reverseCut;
+                throttle = appliedThrottle * reverseCut;
                 if (Gear == ForwardRatios.Length)
                     throttle *= Mathf.InverseLerp(RallyTopSpeedKmh + 0.7f, RallyTopSpeedKmh - 0.6f, ForwardSpeedKmh);
                 if (Gear != 0 && !handbrakeHeld)
@@ -1443,8 +1410,6 @@ public class WhellContoll : MonoBehaviour
                 // Restore power as the clutch bites so the unloaded engine cannot flare.
                 if (reengagingAfterUpshift)
                     throttle *= clutchEngagement;
-                if (Gear != 0 && Gear <= 1 && handbrakePedal < 0.22f)
-                    throttle = ModulateLaunchThrottle(throttle, rpm, ratio);
             }
         }
 
@@ -1519,30 +1484,6 @@ public class WhellContoll : MonoBehaviour
         }
         launchWheelTorque = 0f;
         return wheelTorque;
-    }
-
-    private float ModulateLaunchThrottle(float request, float rpm, float ratio)
-    {
-        float roadSpeed = Mathf.Max(0f, forwardSpeedMS * Mathf.Sign(ratio));
-        float assistance = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(31f, 45f, roadSpeed * 3.6f));
-        if (request <= 0f || assistance <= 0f)
-            return request;
-
-        float tireRadius = (wheels[RearLeft].radius + wheels[RearRight].radius) * 0.5f;
-        float overall = Mathf.Abs(ratio);
-
-        // Estimate what the rear tires can actually put on the road. In the
-        // first gear, full crank torque can easily exceed that grip.
-        float rearLoad = Mathf.Max(0f, slipData[RearLeft].load) + Mathf.Max(0f, slipData[RearRight].load);
-        float loadTorque = rearLoad * tireRadius * gripForward / (overall * drivetrainEfficiency);
-        float tireSpeed = filteredWheelRpm * RpmToRad * tireRadius * Mathf.Sign(ratio);
-        float spin = Mathf.InverseLerp(0.8f, 4f, tireSpeed - roadSpeed);
-        float launchGrip = Gear == 1 ? 1.40f : 1.25f;
-        float tractionTorque = Mathf.Max(45f, loadTorque) * Mathf.Lerp(launchGrip, 0.50f, spin);
-
-        float engineTorque = Mathf.Max(1f, engineTorqueCurve.Evaluate(rpm));
-        float usableThrottle = Mathf.Clamp01(tractionTorque / engineTorque);
-        return Mathf.Lerp(request, Mathf.Min(request, usableThrottle), assistance);
     }
 
     private float DownshiftBlip(float rpm)
@@ -1820,7 +1761,6 @@ public class WhellContoll : MonoBehaviour
         engineOmega = EngineIdleRpm * RpmToRad;
         clutchEngagement = 0f;
         clutchTravel = 1f;
-        tractionCut = 0f;
         for (int i = 0; i < 4; i++)
         {
             contactGrip[i] = 1f;
@@ -1870,7 +1810,7 @@ public class WhellContoll : MonoBehaviour
             "Slip angle: " + slipAngle.ToString("0.0") + " deg\n" +
             "Drift time: " + DriftDuration.ToString("0.0") + " s  (last " + lastDriftDuration.ToString("0.0") + " s)\n" +
             "Grip front: " + frontGripFactor.ToString("0.00") + "   rear: " + rearGripFactor.ToString("0.00") + "\n" +
-            "Throttle: " + throttleInput.ToString("0.00") + "   Handbrake: " + (handbrakeHeld ? "ON" : "off") + "   TC: " + tractionCut.ToString("0.00") + "\n" +
+            "Throttle: " + throttleInput.ToString("0.00") + "   Handbrake: " + (handbrakeHeld ? "ON" : "off") + "\n" +
             "Gear: " + (Gear < 0 ? "R" : Gear == 0 ? "N" : Gear.ToString()) + "   RPM: " + EngineRpm.ToString("0") + "\n" +
             "Steering wheel: " + (steerAngle * SteeringRatio).ToString("0") + " deg\n" +
             "Wheel slip FL/FR/RL/RR: " +
