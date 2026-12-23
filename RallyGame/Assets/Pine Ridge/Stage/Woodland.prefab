@@ -52,51 +52,51 @@ MonoBehaviour:
     bark: {fileID: 2100000, guid: b5cdca509ecb95045b9815f53177d6fb, type: 2}
     foliage: {fileID: 2100000, guid: 908a08ce3e77fc24c8dd6f49749b2735, type: 2}
     silhouette: {fileID: 2100000, guid: 1290ca66683d6434d91ca45b24704e11, type: 2}
-    range: 285
+    range: 520
   - closeMesh: {fileID: 4300000, guid: d4339a84693f0f648bcd4a0f15cc7b6d, type: 2}
     distantMesh: {fileID: 4300000, guid: 14a3a101f3c83f64b85ed09545894e3c, type: 2}
     bark: {fileID: 2100000, guid: b5cdca509ecb95045b9815f53177d6fb, type: 2}
     foliage: {fileID: 2100000, guid: 908a08ce3e77fc24c8dd6f49749b2735, type: 2}
     silhouette: {fileID: 2100000, guid: 1290ca66683d6434d91ca45b24704e11, type: 2}
-    range: 285
+    range: 520
   - closeMesh: {fileID: 4300000, guid: a87f1205d14b61d4097da67eeedfb464, type: 2}
     distantMesh: {fileID: 4300000, guid: 93978ced8dbec8145b9124a0a4b2375e, type: 2}
     bark: {fileID: 2100000, guid: b5cdca509ecb95045b9815f53177d6fb, type: 2}
     foliage: {fileID: 2100000, guid: 908a08ce3e77fc24c8dd6f49749b2735, type: 2}
     silhouette: {fileID: 2100000, guid: 1290ca66683d6434d91ca45b24704e11, type: 2}
-    range: 285
+    range: 520
   - closeMesh: {fileID: 4300000, guid: c676f8ebee813374e831a44477ab540c, type: 2}
     distantMesh: {fileID: 4300000, guid: e356df9ebd3365d499766f91171acd16, type: 2}
     bark: {fileID: 2100000, guid: b5cdca509ecb95045b9815f53177d6fb, type: 2}
     foliage: {fileID: 2100000, guid: 908a08ce3e77fc24c8dd6f49749b2735, type: 2}
     silhouette: {fileID: 2100000, guid: 1290ca66683d6434d91ca45b24704e11, type: 2}
-    range: 285
+    range: 520
   - closeMesh: {fileID: 4300000, guid: 6732b9ed975f8464dbd52f892cd11934, type: 2}
     distantMesh: {fileID: 4300000, guid: 6e7cdb316201e484ca27bb71aa42a490, type: 2}
     bark: {fileID: 2100000, guid: b5cdca509ecb95045b9815f53177d6fb, type: 2}
     foliage: {fileID: 2100000, guid: 908a08ce3e77fc24c8dd6f49749b2735, type: 2}
     silhouette: {fileID: 2100000, guid: 1290ca66683d6434d91ca45b24704e11, type: 2}
-    range: 102
+    range: 175
   - closeMesh: {fileID: 4300000, guid: 277603955a8e74d499da0aabab449a2d, type: 2}
     distantMesh: {fileID: 4300000, guid: afcce18fff42ef942a36186f00135ae5, type: 2}
     bark: {fileID: 2100000, guid: 1ba49fd72ecdaec49b38d4a7a842d03c, type: 2}
     foliage: {fileID: 2100000, guid: f6e321e00ff1ec84bbd7da7b2838d535, type: 2}
     silhouette: {fileID: 2100000, guid: 0049186ca9b8d9a4a8db683b2fe2119d, type: 2}
-    range: 285
+    range: 520
   - closeMesh: {fileID: 4300000, guid: 05ce8185d47513c4fb941edea283bfe9, type: 2}
     distantMesh: {fileID: 4300000, guid: afcce18fff42ef942a36186f00135ae5, type: 2}
     bark: {fileID: 2100000, guid: 1ba49fd72ecdaec49b38d4a7a842d03c, type: 2}
     foliage: {fileID: 2100000, guid: f6e321e00ff1ec84bbd7da7b2838d535, type: 2}
     silhouette: {fileID: 2100000, guid: 0049186ca9b8d9a4a8db683b2fe2119d, type: 2}
-    range: 285
+    range: 520
   - closeMesh: {fileID: 4300000, guid: a2254b50d94b4264ea7ae1f0b2ca593a, type: 2}
     distantMesh: {fileID: 4300000, guid: a2254b50d94b4264ea7ae1f0b2ca593a, type: 2}
     bark: {fileID: 2100000, guid: 6407595bad7119c4e88db2da8834aee6, type: 2}
     foliage: {fileID: 0}
     silhouette: {fileID: 2100000, guid: 6407595bad7119c4e88db2da8834aee6, type: 2}
     range: 40
-  viewDistance: 285
-  detailDistance: 51
+  viewDistance: 520
+  detailDistance: 100
 --- !u!1 &4676524658793794516
 GameObject:
   m_ObjectHideFlags: 0

@@ -23,7 +23,7 @@ public sealed class G36Mirrors : MonoBehaviour
 
         double now = Time.unscaledTimeAsDouble;
         rear.enabled = !showing || !feed.IsCreated() || (Time.timeScale > 0 && now >= nextFrame);
-        if (rear.enabled) nextFrame = now + 1.0 / refreshRate;
+        if (rear.enabled) nextFrame = now + 1.0 / Mathf.Min(refreshRate, RallyGraphics.MirrorFpsLimit);
         if (showing) return;
         glass.sharedMaterial = live;
         showing = true;

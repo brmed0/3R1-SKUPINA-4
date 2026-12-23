@@ -58,10 +58,10 @@ public class WhellContoll : MonoBehaviour
         public const float SteerReturnRate = 4f;         // input ramp back to center (grows with speed)
 
         // Tires
-        public const float GripFront = 1.28f;                // wider sport tires
+        public const float GripFront = 1.31f;                // wider sport tires
         public const float GripRear = 1.34f;                // rear > front = stable, understeers first at the limit
         public const float GripForward = 1.18f;
-        public const float SidewaysPeakSlip = 0.18f;     // slip where side grip peaks
+        public const float SidewaysPeakSlip = 0.173f;     // slip where side grip peaks
         public const float SidewaysSlideSlip = 0.55f;    // slip where the tire is fully sliding
         public const float RearPeakSlip = 0.13f;
         public const float RearSlideSlip = 0.95f;
@@ -836,6 +836,7 @@ public class WhellContoll : MonoBehaviour
             wall = normal;
         }
         if (speed < 1.4f) return;
+        if (g36Visuals) g36Visuals.Dent(hit, wall, speed);
 
         // Keep tangential momentum along rails. Soften only the kick away from the wall.
         if (speed > 3f && hit.rigidbody == null)
@@ -1516,7 +1517,10 @@ public class WhellContoll : MonoBehaviour
         // The return gets stronger with speed (self-centering).
         bool rising = Mathf.Abs(steerInput) > Mathf.Abs(steerSmooth) && steerInput * steerSmooth >= 0f;
         float returnBoost = Mathf.Lerp(1f, SteerReturnSpeedBoost, Mathf.Clamp01(SpeedKmh / Mathf.Max(topSpeedKmh, 1f)));
-        float inputRate = rising ? steerRiseRate : steerReturnRate * returnBoost;
+        // Respond sooner to decisive turn-in without amplifying small stick corrections.
+        float cornerDemand = Mathf.InverseLerp(.30f, .85f, Mathf.Abs(steerInput));
+        float turnIn = Mathf.InverseLerp(35f, 85f, ForwardSpeedKmh) * cornerDemand;
+        float inputRate = rising ? steerRiseRate * (1f + .34f * turnIn) : steerReturnRate * returnBoost;
         steerSmooth = Mathf.MoveTowards(steerSmooth, steerInput, inputRate * dt);
 
         float speedFactor = Mathf.Lerp(1f, highSpeedSteer,

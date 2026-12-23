@@ -23,7 +23,8 @@ public sealed class RallyPauseMenu : MonoBehaviour
 
     SketchButton toggle;
     CanvasGroup overlay, icon;
-    readonly TextMeshProUGUI[] values = new TextMeshProUGUI[2];
+    readonly TextMeshProUGUI[] values = new TextMeshProUGUI[4];
+    Slider distanceSlider, qualitySlider;
     RawImage backdrop;
     RectTransform panel, marker, track;
     TextMeshProUGUI title;
@@ -106,12 +107,12 @@ public sealed class RallyPauseMenu : MonoBehaviour
             return;
         }
         if (!paused) return;
-        int count = settings ? 3 : Actions.Length;
+        int count = settings ? values.Length + 1 : Actions.Length;
         int step = ReadMenuStep(pad);
         if (key?.upArrowKey.wasPressedThisFrame == true) step = -1;
         if (key?.downArrowKey.wasPressedThisFrame == true) step = 1;
         if (step != 0) Select((selected + count + step) % count);
-        if (settings && selected < 2)
+        if (settings && selected < values.Length)
         {
             if (key?.leftArrowKey.wasPressedThisFrame == true || pad?.dpad.left.wasPressedThisFrame == true) Adjust(-1);
             if (key?.rightArrowKey.wasPressedThisFrame == true || pad?.dpad.right.wasPressedThisFrame == true) Adjust(1);
@@ -258,14 +259,14 @@ public sealed class RallyPauseMenu : MonoBehaviour
         panel.sizeDelta = settings ? Vector2.zero : new Vector2(687, 0);
         panel.anchoredPosition = Vector2.zero;
         title.text = settings ? "SETTINGS" : "PAUSE";
-        int count = settings ? 3 : Actions.Length;
+        int count = settings ? values.Length + 1 : Actions.Length;
         track.sizeDelta = new Vector2(2, Step * (count - 1) + 87);
         for (int i = 0; i < labels.Length; i++)
         {
             var row = (RectTransform)labels[i].transform.parent;
             if (i < values.Length)
             {
-                // Stretch the volume rows with equal margins on both sides.
+                // Stretch the settings rows with equal margins on both sides.
                 row.anchorMax = settings ? Vector2.one : Vector2.up;
                 row.sizeDelta = new Vector2(settings ? -180 : 570, Step);
                 values[i].transform.parent.gameObject.SetActive(settings);
@@ -333,7 +334,7 @@ public sealed class RallyPauseMenu : MonoBehaviour
         Select(index);
         if (settings)
         {
-            if (index == 2) ShowPage(false);
+            if (index == values.Length) ShowPage(false);
             else Adjust(1);
             return;
         }
@@ -363,6 +364,12 @@ public sealed class RallyPauseMenu : MonoBehaviour
 
     void Adjust(int direction)
     {
+        if (selected >= 2)
+        {
+            var slider = selected == 2 ? distanceSlider : qualitySlider;
+            slider.value += direction;
+            return;
+        }
         string key = selected == 0 ? SettingsMenu.MasterKey : SettingsMenu.MusicKey;
         float value = selected == 0 ? AudioListener.volume : SettingsMenu.MusicVolume;
         int step = Mathf.Clamp(Mathf.RoundToInt(value * 10) + direction, 0, 10);
@@ -378,7 +385,13 @@ public sealed class RallyPauseMenu : MonoBehaviour
         labels[1].text = "Music";
         values[0].text = $"{Mathf.RoundToInt(AudioListener.volume * 100)}%";
         values[1].text = $"{Mathf.RoundToInt(SettingsMenu.MusicVolume * 100)}%";
-        labels[2].text = "Back";
+        labels[2].text = "Texture Distance";
+        labels[3].text = "Graphics Quality";
+        distanceSlider.SetValueWithoutNotify(SettingsMenu.DistanceIndex);
+        qualitySlider.SetValueWithoutNotify(SettingsMenu.QualityIndex);
+        values[2].text = SettingsMenu.DistanceLabel(SettingsMenu.DistanceIndex);
+        values[3].text = SettingsMenu.QualityLabel(SettingsMenu.QualityIndex);
+        labels[4].text = "Back";
     }
 
     void BuildOverlay()
@@ -418,18 +431,52 @@ public sealed class RallyPauseMenu : MonoBehaviour
             labels[i] = Text(Rect("Label", row, 18, 0, 420, Step), labelFont, 43);
             if (i < values.Length)
             {
-                var controls = Rect("Volume", row, 0, 0, 280, Step);
+                var controls = Rect("Controls", row, 0, 0, 280, Step);
                 controls.anchorMin = controls.anchorMax = controls.pivot = Vector2.one;
-                values[i] = Text(Rect("Percent", controls, 70, 0, 140, Step), labelFont, 38);
+                values[i] = Text(Rect("Value", controls, 70, 0, 140, Step), labelFont, 38);
                 values[i].alignment = TextAlignmentOptions.Midline;
-                VolumeButton(controls, index, -1);
-                VolumeButton(controls, index, 1);
+                if (i >= 2) values[i].fontSize = 31;
+                if (i == 2) distanceSlider = GraphicsSlider(controls, index, SettingsMenu.MaxDistanceIndex);
+                if (i == 3) qualitySlider = GraphicsSlider(controls, index, SettingsMenu.MaxQualityIndex);
+                AdjustButton(controls, index, -1);
+                AdjustButton(controls, index, 1);
             }
         }
         overlay.gameObject.SetActive(false);
     }
 
-    void VolumeButton(RectTransform parent, int index, int direction)
+    Slider GraphicsSlider(RectTransform controls, int index, int max)
+    {
+        var hit = Rect("Graphics slider", controls, -290, 22, 270, 60);
+        hit.gameObject.AddComponent<Image>().color = Color.clear;
+        Rect("Track", hit, 0, 27, 270, 6).gameObject.AddComponent<Image>().color = new Color(1, 1, 1, .3f);
+        var fill = Rect("Fill", hit, 0, 0, 0, -54);
+        fill.pivot = new Vector2(0, .5f);
+        fill.gameObject.AddComponent<Image>();
+        var handle = Rect("Handle", hit, 0, 0, 14, -26);
+        handle.pivot = new Vector2(.5f, .5f);
+        var graphic = handle.gameObject.AddComponent<Image>();
+        // Consume clicks here so the parent row does not also increment the value.
+        hit.gameObject.AddComponent<EventTrigger>();
+        var slider = hit.gameObject.AddComponent<Slider>();
+        slider.navigation = new Navigation { mode = Navigation.Mode.None };
+        slider.targetGraphic = graphic;
+        slider.wholeNumbers = true;
+        slider.maxValue = max;
+        slider.fillRect = fill;
+        slider.handleRect = handle;
+        slider.onValueChanged.AddListener(_ =>
+        {
+            if (!paused || !settings) return;
+            Select(index);
+            SettingsMenu.SetGraphics((int)distanceSlider.value, (int)qualitySlider.value);
+            PlayerPrefs.Save();
+            RefreshSettings();
+        });
+        return slider;
+    }
+
+    void AdjustButton(RectTransform parent, int index, int direction)
     {
         bool plus = direction > 0;
         var hit = Rect(plus ? "Increase" : "Decrease", parent, plus ? 210 : 0, 12, 70, 80);

@@ -89,6 +89,7 @@ public class FollowCamera : MonoBehaviour
     private float chaseNearClip;
     private Transform chaseParent;
     private float currentYaw;
+    private float normalPitch;
     private float chaseAnchorHeight;
     private Vector3 chaseOffset;
     private Vector3 sightline;
@@ -240,6 +241,13 @@ public class FollowCamera : MonoBehaviour
             return;
         }
 
+        if (currentView == View.Normal)
+        {
+            currentYaw = target.eulerAngles.y;
+            PlaceNormal(1f);
+            return;
+        }
+
         float lens = ChaseLensFraction();
         cam.fieldOfView = baseFov + fovBoost * lens;
         if (currentView == View.Chase)
@@ -253,7 +261,7 @@ public class FollowCamera : MonoBehaviour
         // Start right behind the car instead of flying in from wherever the camera was.
         chaseAnchorHeight = target.position.y;
         sightline = target.forward * (chaseLookAhead * Mathf.Lerp(0.25f, 1f, lens));
-        chaseOffset = GetChaseOffset(highSpeedPullback * SpeedIntensity());
+        chaseOffset = GetFarChaseOffset(highSpeedPullback * SpeedIntensity());
         Vector3 anchor = target.position - Vector3.up * (0.28f * lens);
         transform.position = anchor + chaseOffset;
         transform.LookAt(anchor + Vector3.up * lookHeight + sightline);
@@ -479,8 +487,11 @@ public class FollowCamera : MonoBehaviour
             return;
         }
 
-        float targetFov = baseFov + fovBoost * (lensFraction + 0.15f * accelerationLoad);
-        cam.fieldOfView = Mathf.Lerp(cam.fieldOfView, targetFov, 1f - Mathf.Exp(-4f * dt));
+        if (currentView != View.Normal)
+        {
+            float targetFov = baseFov + fovBoost * (lensFraction + 0.15f * accelerationLoad);
+            cam.fieldOfView = Mathf.Lerp(cam.fieldOfView, targetFov, 1f - Mathf.Exp(-4f * dt));
+        }
 
         if (currentView == View.Chase)
         {
@@ -500,8 +511,13 @@ public class FollowCamera : MonoBehaviour
             }
         }
         currentYaw = Mathf.LerpAngle(currentYaw, heading, 1f - Mathf.Exp(-rotationSmoothing * dt));
+        if (currentView == View.Normal)
+        {
+            PlaceNormal(1f - Mathf.Exp(-positionSmoothing * dt));
+            return;
+        }
         // Damp the mount offset independently of the car's forward motion.
-        chaseOffset = Vector3.Lerp(chaseOffset, GetChaseOffset(highSpeedPullback * intensity + 0.65f * accelerationLoad),
+        chaseOffset = Vector3.Lerp(chaseOffset, GetFarChaseOffset(highSpeedPullback * intensity + 0.65f * accelerationLoad),
             1f - Mathf.Exp(-positionSmoothing * dt));
         Vector3 anchor = target.position;
         chaseAnchorHeight = Mathf.Lerp(chaseAnchorHeight, anchor.y, 1f - Mathf.Exp(-7f * dt));
@@ -530,6 +546,19 @@ public class FollowCamera : MonoBehaviour
         ? Mathf.SmoothStep(0f, 1f, smoothedSpeed * 3.6f / chaseFullFovKmh)
         : SpeedFraction;
 
+    private void PlaceNormal(float response)
+    {
+        // Rotate the starting offset and aim together on hills. Use the interpolated
+        // car position so vertical lag cannot pull the camera down during a climb.
+        float pitch = -Mathf.Asin(Mathf.Clamp(target.forward.y, -.32f, .32f)) * Mathf.Rad2Deg;
+        normalPitch = Mathf.Lerp(normalPitch, pitch, response);
+        Quaternion slope = Quaternion.Euler(normalPitch, currentYaw, 0f);
+        Vector3 offset = slope * new Vector3(0f, height, -distance);
+        Vector3 aim = slope * new Vector3(0f, lookHeight, chaseLookAhead * .25f);
+        transform.SetPositionAndRotation(target.position + offset, Quaternion.LookRotation(aim - offset, Vector3.up));
+        cam.fieldOfView = baseFov;
+    }
+
     private void PlaceRigidChase()
     {
         // Follow the chassis heading and the slope immediately, keeping the horizon level.
@@ -537,14 +566,13 @@ public class FollowCamera : MonoBehaviour
         transform.LookAt(target.position + Vector3.up * lookHeight, Vector3.up);
     }
 
-    private Vector3 GetChaseOffset(float pullback = 0f)
+    private Vector3 GetFarChaseOffset(float pullback = 0f)
     {
         Quaternion yawOnly = Quaternion.Euler(0f, currentYaw, 0f);
-        bool far = currentView == View.FarChase;
-        float trail = distance + pullback + (far ? 2.8f : 0f);
+        float trail = distance + pullback + 2.8f;
         // Keep the lens above the road on descents and follow the grade on climbs.
         float grade = Mathf.Clamp(target.forward.y, -0.25f, 0.25f);
         return yawOnly * Vector3.back * trail +
-            Vector3.up * (height + (far ? 1.15f : 0f) - trail * grade * 0.85f);
+            Vector3.up * (height + 1.15f - trail * grade * 0.85f);
     }
 }

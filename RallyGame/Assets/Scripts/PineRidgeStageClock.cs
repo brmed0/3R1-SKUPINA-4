@@ -20,14 +20,20 @@ public sealed class PineRidgeStageClock : MonoBehaviour
     [SerializeField] private bool allowStageRestart = true;
     [SerializeField] private PaceNoteTrack paceNotes;
 
-    private const int OffTrackPenaltySeconds = 5;
-    private const double EdgeGraceSeconds = 0.3;
+    private const int RecoveryPenalty = 5;
+    private const int CutPenalty = 5;
+    private const float MinorCutSaving = 5f;
+    private const float MajorCutSection = 50f;
+    private const float MajorCutSaving = 20f;
     private Vector3 lastRoadPoint;
     private Vector3 gridPosition, previousPosition;
     private Quaternion gridRotation;
-    private double startedAt, edgeChangedAt;
-    private bool initialized, wasOutside, excursionCharged;
+    private double startedAt;
+    private float lastAlong, travelSinceRoad;
+    private bool initialized, offRoad;
 
+    public bool ShortcutTaken { get; private set; }
+    public bool DidNotFinish => MissedCheckpoint || ShortcutTaken;
     public int CheckpointsCleared { get; private set; }
     public int CheckpointCount => checkpoints.Length;
     public bool Running { get; private set; }
@@ -46,7 +52,8 @@ public sealed class PineRidgeStageClock : MonoBehaviour
             var fill = canvas ? canvas.transform.Find("Distance Bar/Fill") : null;
             if (fill) distanceFill = fill.GetComponent<UnityEngine.UI.Image>();
         }
-        if (!distanceFill || !road) return;
+        if (road && road.sharedMesh && road.sharedMesh.isReadable && startLine && finishLine) PrepareDistances();
+        if (!distanceFill) return;
         var bar = (RectTransform)distanceFill.transform.parent;
         bar.anchorMin = bar.anchorMax = new Vector2(.5f, 1f);
         bar.anchoredPosition = new Vector2(bar.anchoredPosition.x, -10f);
@@ -54,7 +61,6 @@ public sealed class PineRidgeStageClock : MonoBehaviour
         scale.y = .08f;
         bar.localScale = scale;
         distanceFill.fillOrigin = (int)UnityEngine.UI.Image.OriginHorizontal.Left;
-        if (road.sharedMesh && road.sharedMesh.isReadable) PrepareDistances();
     }
 
     private void Start()
@@ -100,14 +106,12 @@ public sealed class PineRidgeStageClock : MonoBehaviour
         return result;
     }
 
-    private void UpdateProgress(RaycastHit hit)
+    private float RoadDistance(RaycastHit hit)
     {
-        if (!distanceFill || centerline == null || centerline.Length < 2) return;
         // Both stage collision meshes have two strips of two triangles per row.
         int i = Mathf.Clamp(hit.triangleIndex / 4, 0, centerline.Length - 2);
         Vector3 tangent = (centerline[i + 1] - centerline[i]).normalized;
-        float along = distances[i] + Vector3.Dot(car.position - centerline[i], tangent);
-        distanceFill.fillAmount = Mathf.InverseLerp(startDistance, finishDistance, along);
+        return distances[i] + Vector3.Dot(car.position - centerline[i], tangent);
     }
 
     public void ResetRun()
@@ -117,7 +121,10 @@ public sealed class PineRidgeStageClock : MonoBehaviour
         lastRoadPoint = gridPosition = previousPosition = car.position;
         gridRotation = car.rotation;
         Running = Finished = MissedCheckpoint = false;
-        wasOutside = excursionCharged = false;
+        ShortcutTaken = false;
+        lastAlong = startDistance;
+        travelSinceRoad = 0f;
+        offRoad = false;
         CheckpointsCleared = 0;
         PenaltySeconds = 0f;
         if (distanceFill) distanceFill.fillAmount = 0f;
@@ -142,6 +149,8 @@ public sealed class PineRidgeStageClock : MonoBehaviour
     {
         if (!allowStageRestart) return;
         car.GetComponent<WhellContoll>().ResetVehiclePose(gridPosition, gridRotation);
+        var visuals = car.GetComponentInChildren<G36Visuals>();
+        if (visuals) visuals.RepairPanels();
         if (paceNotes != null) paceNotes.Restart();
         ResetRun();
     }
@@ -188,6 +197,13 @@ public sealed class PineRidgeStageClock : MonoBehaviour
         }
         vehicle.ResetVehiclePose(position, rotation);
         previousPosition = position; // Teleporting cannot cross a timing gate.
+        if (Running)
+        {
+            travelSinceRoad = 0f;
+            offRoad = false;
+            AddPenalty(RecoveryPenalty);
+            timer.SetStageTime(ElapsedSeconds + RecoveryPenalty);
+        }
         return true;
     }
 
@@ -210,17 +226,22 @@ public sealed class PineRidgeStageClock : MonoBehaviour
 
         if (CheckpointsCleared < CheckpointCount && Crossed(checkpoints[CheckpointsCleared], position))
             CheckpointsCleared++;
-        UpdateOffTrackPenalty(now);
+        bool atFinish = Crossed(finishLine, position);
+        CheckRoad(atFinish);
 
         float total = Mathf.Max(0f, (float)(now - startedAt)) + PenaltySeconds;
         timer.SetStageTime(total);
-        if (Crossed(finishLine, position))
+        if (atFinish || ShortcutTaken)
         {
             Running = false;
             Finished = true;
-            if (distanceFill) distanceFill.fillAmount = 1f;
-            MissedCheckpoint = CheckpointsCleared != CheckpointCount;
-            if (MissedCheckpoint) timer.SetMessage("DNF");
+            if (atFinish && distanceFill) distanceFill.fillAmount = 1f;
+            MissedCheckpoint = atFinish && CheckpointsCleared != CheckpointCount;
+            if (DidNotFinish)
+            {
+                timer.SetMessage("DNF");
+                ShowPenalty(ShortcutTaken ? "CUT" : "MISSED");
+            }
             else if (!BestSeconds.HasValue || total < BestSeconds.Value)
             {
                 BestSeconds = total;
@@ -235,42 +256,62 @@ public sealed class PineRidgeStageClock : MonoBehaviour
         previousPosition = position;
     }
 
-    private void UpdateOffTrackPenalty(double now)
+    private void CheckRoad(bool atFinish)
     {
-        bool outside = true;
+        travelSinceRoad += Vector3.Distance(previousPosition, car.position);
         foreach (var wheel in wheels)
         {
-            // Project onto the stage road so a jump over the road still counts as on track.
+            // A jump is legal while any wheel projects onto the asphalt below it.
             Vector3 hub = wheel.transform.TransformPoint(wheel.center);
-            if (road.Raycast(new Ray(hub + Vector3.up * 2f, Vector3.down), out RaycastHit contact, Mathf.Infinity))
-            {
-                lastRoadPoint = contact.point;
-                UpdateProgress(contact);
-                outside = false;
-                break;
-            }
-        }
+            if (!road.Raycast(new Ray(hub + Vector3.up * 2f, Vector3.down), out var hit, Mathf.Infinity))
+                continue;
 
-        if (outside != wasOutside)
-        {
-            wasOutside = outside;
-            edgeChangedAt = now;
-        }
-        if (now - edgeChangedAt < EdgeGraceSeconds) return;
-        if (!outside)
-        {
-            excursionCharged = false;
+            if (centerline != null)
+            {
+                RecordProgress(atFinish ? finishDistance : RoadDistance(hit));
+                if (ShortcutTaken) return;
+            }
+            lastRoadPoint = hit.point;
+            offRoad = false;
             return;
         }
-        if (excursionCharged) return;
 
-        excursionCharged = true;
-        PenaltySeconds += OffTrackPenaltySeconds;
-        if (penaltyText != null)
+        offRoad = true;
+        if (atFinish && centerline != null) RecordProgress(finishDistance);
+    }
+
+    private void RecordProgress(float along)
+    {
+        if (offRoad)
         {
-            penaltyText.text = $"+{PenaltySeconds:0} s";
-            penaltyText.transform.parent.gameObject.SetActive(true);
+            // Compare forward road progress with the full path driven since the
+            // last wheel left the road. Running wide or spinning costs time only.
+            float advance = along - lastAlong;
+            float saved = advance - travelSinceRoad;
+            if (advance >= MajorCutSection && saved >= MajorCutSaving)
+            {
+                ShortcutTaken = true;
+                return;
+            }
+            if (saved >= MinorCutSaving) AddPenalty(CutPenalty);
         }
+
+        lastAlong = along;
+        travelSinceRoad = 0f;
+        if (distanceFill) distanceFill.fillAmount = Mathf.InverseLerp(startDistance, finishDistance, along);
+    }
+
+    private void AddPenalty(int seconds)
+    {
+        PenaltySeconds += seconds;
+        ShowPenalty($"+{PenaltySeconds:0} s");
+    }
+
+    private void ShowPenalty(string message)
+    {
+        if (!penaltyText) return;
+        if (message != null) penaltyText.text = message;
+        penaltyText.transform.parent.gameObject.SetActive(message != null);
     }
 
     private bool Crossed(Transform gate, Vector3 position)

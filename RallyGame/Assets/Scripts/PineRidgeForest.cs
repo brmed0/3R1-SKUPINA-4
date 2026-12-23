@@ -18,11 +18,11 @@ public sealed class PineRidgeForest : MonoBehaviour
 
     [SerializeField] private TextAsset planting;
     [SerializeField] private Species[] species;
-    [SerializeField, Range(120, 450)] private float viewDistance = 285;
-    [SerializeField, Range(25, 100)] private float detailDistance = 51;
+    [SerializeField, Range(120, 550)] private float viewDistance = 520;
+    [SerializeField, Range(25, 150)] private float detailDistance = 100;
 
     struct Cell { public Bounds bounds; public int start, end; }
-    struct Plant { public Matrix4x4 matrix; public Vector3 position; public int type; public float detailSq, radius; }
+    struct Plant { public Matrix4x4 matrix; public Vector3 position; public int type; public float detail, radius; }
     Cell[] cells;
     Plant[] plants;
     Batch[] close, distant;
@@ -33,6 +33,9 @@ public sealed class PineRidgeForest : MonoBehaviour
     sealed class Batch
     {
         readonly Matrix4x4[] matrices = new Matrix4x4[256];
+        static readonly int FadeId = Shader.PropertyToID("_ForestFade");
+        readonly float[] coverage = new float[256];
+        readonly MaterialPropertyBlock properties;
         readonly Mesh mesh;
         readonly Material first, second;
         readonly bool shadows;
@@ -43,18 +46,21 @@ public sealed class PineRidgeForest : MonoBehaviour
             this.first = first;
             this.second = second;
             shadows = second != null;
+            if (first.HasProperty(FadeId)) properties = new MaterialPropertyBlock();
         }
-        public void Add(Camera camera, in Matrix4x4 matrix)
+        public void Add(Camera camera, in Matrix4x4 matrix, float fade = 1f)
         {
+            coverage[count] = fade;
             matrices[count++] = matrix;
             if (count == matrices.Length) Flush(camera);
         }
         public void Flush(Camera camera)
         {
             if (count == 0) return;
+            properties?.SetFloatArray(FadeId, coverage);
             var rp = new RenderParams(first)
             {
-                camera = camera, receiveShadows = true,
+                camera = camera, receiveShadows = true, matProps = properties,
                 shadowCastingMode = shadows ? ShadowCastingMode.On : ShadowCastingMode.Off,
                 lightProbeUsage = LightProbeUsage.Off,
                 reflectionProbeUsage = ReflectionProbeUsage.Off,
@@ -104,10 +110,11 @@ public sealed class PineRidgeForest : MonoBehaviour
                 float width = reader.ReadSingle(), height = reader.ReadSingle();
                 int type = reader.ReadByte();
                 Vector3 p = placement.MultiplyPoint3x4(point);
-                float factor = Mathf.Clamp(height, .46f, 1.18f) * detailDistance;
+                float factor = species[type].closeMesh == species[type].distantMesh
+                    ? 0f : Mathf.Clamp(height, .72f, 1.18f) * detailDistance;
                 plants[index] = new Plant
                 {
-                    type = type, position = p, detailSq = factor * factor, radius = height * 6.5f,
+                    type = type, position = p, detail = factor, radius = height * 6.5f,
                     matrix = placement * Matrix4x4.TRS(point, rotation, new Vector3(width, height, width))
                 };
                 if (index == cell.start) cell.bounds = new Bounds(p, Vector3.zero);
@@ -126,7 +133,7 @@ public sealed class PineRidgeForest : MonoBehaviour
         if (cells == null || placement != transform.localToWorldMatrix) Prepare();
 
         Vector3 eye = camera.transform.position;
-        float range = Mathf.Min(viewDistance, camera.farClipPlane);
+        float range = Mathf.Min(viewDistance * RallyGraphics.ForestRangeScale, camera.farClipPlane);
         float maxSq = range * range;
         GeometryUtility.CalculateFrustumPlanes(camera, planes);
         foreach (var cell in cells)
@@ -150,8 +157,23 @@ public sealed class PineRidgeForest : MonoBehaviour
                         planes[2].GetDistanceToPoint(middle) < -p.radius ||
                         planes[3].GetDistanceToPoint(middle) < -p.radius) continue;
                 }
-                var group = sq < p.detailSq ? close : distant;
-                group[p.type].Add(camera, p.matrix);
+                // Grass uses the same mesh at every distance.
+                if (p.detail == 0f)
+                {
+                    // Stable thinning keeps the same grass clumps as the car moves.
+                    if ((i & 3) >= RallyGraphics.GrassDensity) continue;
+                    distant[p.type].Add(camera, p.matrix);
+                    continue;
+                }
+
+                float meters = Mathf.Sqrt(sq);
+                float end = Mathf.Min(limit, range);
+                float visibility = Mathf.SmoothStep(0f, 1f, (end - meters) / (end * .24f));
+                float detail = Mathf.Min(p.detail * RallyGraphics.TreeDetailScale, end * .6f);
+                float blend = Mathf.SmoothStep(0f, 1f, (detail * 1.25f - meters) / (detail * .5f));
+                if (blend > 0f) close[p.type].Add(camera, p.matrix, blend);
+                // Negative coverage draws exactly the pixels omitted by the close mesh.
+                if (blend < 1f) distant[p.type].Add(camera, p.matrix, blend > 0f ? -blend : visibility);
             }
         }
         for (int i = 0; i < species.Length; ++i)
