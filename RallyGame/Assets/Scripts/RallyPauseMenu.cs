@@ -23,13 +23,13 @@ public sealed class RallyPauseMenu : MonoBehaviour
 
     SketchButton toggle;
     CanvasGroup overlay, icon;
-    readonly TextMeshProUGUI[] values = new TextMeshProUGUI[4];
+    readonly TextMeshProUGUI[] values = new TextMeshProUGUI[5];
     Slider distanceSlider, qualitySlider;
     RawImage backdrop;
     RectTransform panel, marker, track;
     TextMeshProUGUI title;
-    readonly TextMeshProUGUI[] labels = new TextMeshProUGUI[5];
-    readonly float[] emphasis = new float[5];
+    readonly TextMeshProUGUI[] labels = new TextMeshProUGUI[6];
+    readonly float[] emphasis = new float[6];
     int selected;
     float markerFrom, slideTime, fade;
     bool paused, settings, oldAudio, oldVisible, oldNavigation;
@@ -128,6 +128,7 @@ public sealed class RallyPauseMenu : MonoBehaviour
     {
         if (paused) return;
         if (toolbar) toolbar.ClosePopup();
+        FollowCamera.ExitFreeCamera();
         oldScale = Time.timeScale;
         oldAudio = AudioListener.pause;
         oldLock = Cursor.lockState;
@@ -272,7 +273,7 @@ public sealed class RallyPauseMenu : MonoBehaviour
                 values[i].transform.parent.gameObject.SetActive(settings);
             }
             row.gameObject.SetActive(i < count);
-            labels[i].text = Actions[i];
+            labels[i].text = i < Actions.Length ? Actions[i] : "Back";
         }
         if (settings) RefreshSettings();
         heldDirection = 0;
@@ -335,6 +336,7 @@ public sealed class RallyPauseMenu : MonoBehaviour
         if (settings)
         {
             if (index == values.Length) ShowPage(false);
+            else if (index == 4) Adjust(SettingsMenu.SoftBodyEnabled ? -1 : 1);
             else Adjust(1);
             return;
         }
@@ -364,6 +366,13 @@ public sealed class RallyPauseMenu : MonoBehaviour
 
     void Adjust(int direction)
     {
+        if (selected == 4)
+        {
+            SettingsMenu.SetSoftBody(direction > 0);
+            PlayerPrefs.Save();
+            RefreshSettings();
+            return;
+        }
         if (selected >= 2)
         {
             var slider = selected == 2 ? distanceSlider : qualitySlider;
@@ -391,7 +400,9 @@ public sealed class RallyPauseMenu : MonoBehaviour
         qualitySlider.SetValueWithoutNotify(SettingsMenu.QualityIndex);
         values[2].text = SettingsMenu.DistanceLabel(SettingsMenu.DistanceIndex);
         values[3].text = SettingsMenu.QualityLabel(SettingsMenu.QualityIndex);
-        labels[4].text = "Back";
+        labels[4].text = "Soft Body Physics <size=70%>(Experimental)</size>";
+        values[4].text = SettingsMenu.SoftBodyEnabled ? "ON" : "OFF";
+        labels[5].text = "Back";
     }
 
     void BuildOverlay()
@@ -418,7 +429,7 @@ public sealed class RallyPauseMenu : MonoBehaviour
         for (int i = 0; i < labels.Length; i++)
         {
             int index = i;
-            var row = Rect(Actions[i], panel, 90, 325 + Step * i, 570, Step);
+            var row = Rect(i < Actions.Length ? Actions[i] : "Back", panel, 90, 325 + Step * i, 570, Step);
             var hit = row.gameObject.AddComponent<Image>();
             hit.color = Color.clear;
             var button = row.gameObject.AddComponent<Button>();

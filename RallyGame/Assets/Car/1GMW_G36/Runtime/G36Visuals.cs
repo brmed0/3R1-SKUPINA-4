@@ -37,7 +37,7 @@ public sealed class G36Visuals : MonoBehaviour
 
     public void Dent(Collision hit, Vector3 inward, float closingSpeed)
     {
-        if (closingSpeed < 9f) return;
+        if (closingSpeed < 9f || !SettingsMenu.SoftBodyEnabled) return;
         if (panels == null)
         {
             var body = transform.Find("Body");

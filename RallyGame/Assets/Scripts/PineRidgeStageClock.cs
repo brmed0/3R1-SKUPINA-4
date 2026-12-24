@@ -149,8 +149,6 @@ public sealed class PineRidgeStageClock : MonoBehaviour
     {
         if (!allowStageRestart) return;
         car.GetComponent<WhellContoll>().ResetVehiclePose(gridPosition, gridRotation);
-        var visuals = car.GetComponentInChildren<G36Visuals>();
-        if (visuals) visuals.RepairPanels();
         if (paceNotes != null) paceNotes.Restart();
         ResetRun();
     }

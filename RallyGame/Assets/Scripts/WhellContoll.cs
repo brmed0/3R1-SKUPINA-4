@@ -457,6 +457,7 @@ public class WhellContoll : MonoBehaviour
         wheels[0].ConfigureVehicleSubsteps(5f, 12, 15);
 
         ApplyCarSetup();
+        CacheRailJoints();
         CacheMeshOffsets();
         g36Visuals = GetComponentInChildren<G36Visuals>();
     }
@@ -755,6 +756,8 @@ public class WhellContoll : MonoBehaviour
 
     private void OnDestroy()
     {
+        Physics.ContactModifyEvent -= ModifyRailContacts;
+        Physics.ContactModifyEventCCD -= ModifyRailContacts;
         if (drivingActions != null)
             drivingActions.Dispose();
     }
@@ -822,6 +825,99 @@ public class WhellContoll : MonoBehaviour
     private readonly Collider[] lastSurface = new Collider[4];
     private readonly bool[] onGravel = new bool[4];
 
+    // Only the side faces of adjacent rail boxes form the barrier. Exposed
+    // ends remain solid. Cache geometry before physics calls us on worker threads.
+    private readonly System.Collections.Generic.Dictionary<EntityId, (Vector3 center, Vector3 axis, Vector3 side, bool start, bool end)> railJoints = new();
+    private EntityId chassisId;
+
+    private void CacheRailJoints()
+    {
+        if (!TryGetComponent(out BoxCollider chassis)) return;
+        var nearby = new Collider[16];
+        foreach (var rail in FindObjectsByType<BoxCollider>(FindObjectsInactive.Exclude))
+        {
+            if (rail.name != "Guardrail" || rail.attachedRigidbody) continue;
+            Transform t = rail.transform;
+            Vector3 center = t.TransformPoint(rail.center);
+            Vector3 half = t.TransformVector(Vector3.forward * (rail.size.z * .5f));
+            bool Joined(Vector3 point)
+            {
+                int count = Physics.OverlapSphereNonAlloc(point, .18f, nearby, ~0, QueryTriggerInteraction.Ignore);
+                for (int i = 0; i < count; ++i)
+                {
+                    if (nearby[i] is BoxCollider other && other != rail && other.name == "Guardrail" &&
+                        Mathf.Abs(Vector3.Dot(t.forward, other.transform.forward)) > .9f)
+                        return true;
+                }
+                return false;
+            }
+            bool start = Joined(center - half), end = Joined(center + half);
+            railJoints.Add(rail.GetEntityId(), (center, t.forward, t.right, start, end));
+        }
+        if (railJoints.Count == 0) return;
+        chassisId = chassis.GetEntityId();
+        chassis.hasModifiableContacts = true;
+        Physics.ContactModifyEvent += ModifyRailContacts;
+        Physics.ContactModifyEventCCD += ModifyRailContacts;
+    }
+
+    private void ModifyRailContacts(PhysicsScene scene, Unity.Collections.NativeArray<ModifiableContactPair> pairs)
+    {
+        foreach (var pair in pairs)
+        {
+            if (pair.colliderEntityId != chassisId && pair.otherColliderEntityId != chassisId) continue;
+            var id = pair.colliderEntityId == chassisId ? pair.otherColliderEntityId : pair.colliderEntityId;
+            if (!railJoints.TryGetValue(id, out var rail)) continue;
+            for (int i = 0; i < pair.contactCount; ++i)
+            {
+                Vector3 normal = pair.GetNormal(i);
+                if (Mathf.Abs(Vector3.Dot(normal, rail.side)) >= .95f)
+                {
+                    // PhysX scales sliding friction with the normal impulse at each
+                    // contact, so pressing harder into the barrier costs more speed.
+                    pair.SetStaticFriction(i, .30f);
+                    pair.SetDynamicFriction(i, .25f);
+                    continue;
+                }
+                if (Mathf.Abs(Vector3.Dot(normal, rail.axis)) < .85f) continue;
+                bool atStart = Vector3.Dot(pair.GetPoint(i) - rail.center, rail.axis) < 0f;
+                if (atStart ? rail.start : rail.end) pair.IgnoreContact(i);
+            }
+        }
+    }
+
+    // A scrape should settle parallel to the rail. A rear-corner strike can
+    // otherwise yaw the nose back into the barrier just as the rail ends.
+    private void GlideAlongRail(Collision hit, Vector3 normal, float closing)
+    {
+        if (hit.rigidbody != null || hit.collider.name != "Guardrail") return;
+        Vector3 away = Vector3.ProjectOnPlane(normal, Vector3.up).normalized;
+        if (Mathf.Abs(Vector3.Dot(away, hit.transform.right)) < .95f) return;
+
+        Vector3 along = Vector3.Cross(Vector3.up, away);
+        Vector3 v = Velocity;
+        float speed = Vector3.Dot(v, along);
+        if (Mathf.Abs(speed) < 6f || closing > Mathf.Abs(speed) * .4f) return;
+        along *= Mathf.Sign(speed);
+        if (Vector3.Dot(transform.forward, along) < .9f) return;
+
+        // Redirect existing horizontal momentum without adding speed.
+        float lateral = Vector3.Dot(v, away);
+        float release = Mathf.Min(.65f, closing * .12f);
+        if (lateral < release)
+        {
+            float tangent = Mathf.Sqrt(speed * speed - release * release);
+            rb.linearVelocity = along * tangent + away * release + Vector3.up * v.y;
+        }
+
+        Vector3 spin = rb.angularVelocity;
+        float turn = Vector3.Cross(along, away).y;
+        float inward = -Vector3.Dot(transform.forward, away);
+        float alignmentRate = Mathf.Clamp(inward * 7.5f + .1f, 0f, 2f);
+        spin.y = turn * Mathf.Clamp(spin.y * turn, alignmentRate, alignmentRate + .12f);
+        rb.angularVelocity = spin;
+    }
+
     private void OnCollisionEnter(Collision hit)
     {
         if (!isActiveAndEnabled || Time.timeScale == 0f) return;
@@ -838,7 +934,7 @@ public class WhellContoll : MonoBehaviour
         if (speed < 1.4f) return;
         if (g36Visuals) g36Visuals.Dent(hit, wall, speed);
 
-        // Keep tangential momentum along rails. Soften only the kick away from the wall.
+        // Limit rebound and spin after a hard impact.
         if (speed > 3f && hit.rigidbody == null)
         {
             Vector3 away = Vector3.ProjectOnPlane(wall, Vector3.up).normalized;
@@ -852,6 +948,8 @@ public class WhellContoll : MonoBehaviour
             spin.y = Mathf.Clamp(spin.y, -2.7f, 2.7f);
             rb.angularVelocity = Vector3.ClampMagnitude(spin, 3.2f);
         }
+
+        GlideAlongRail(hit, wall, speed);
 
         if (!vibrationEnabled || Gamepad.current == null || collisions.Level <= 0f || !Application.isFocused) return;
         float severity = Mathf.InverseLerp(1.4f, 16f, speed);
@@ -1734,6 +1832,7 @@ public class WhellContoll : MonoBehaviour
     public void ResetVehiclePose(Vector3 position, Quaternion rotation)
     {
         if (rb == null || wheels == null) return;
+        if (g36Visuals) g36Visuals.RepairPanels();
         StopVibration();
         transform.SetPositionAndRotation(position, rotation);
         rb.position = position;

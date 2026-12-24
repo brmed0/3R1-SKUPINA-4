@@ -216,6 +216,7 @@ public class FollowCamera : MonoBehaviour
 
     private void OnDisable()
     {
+        if (freeCamera == this) RestoreDrivingView();
         if (mirrors) mirrors.Hide();
         if (lookingAround)
         {
@@ -267,8 +268,103 @@ public class FollowCamera : MonoBehaviour
         transform.LookAt(anchor + Vector3.up * lookHeight + sightline);
     }
 
+    private static FollowCamera freeCamera;
+    private readonly System.Collections.Generic.List<Canvas> hiddenHud = new();
+    private float savedScale, savedNear, savedFov, savedBlur, freeYaw, freePitch;
+    private bool savedAudioPause, savedCursorVisible;
+    private CursorLockMode savedLock;
+    private Vector3 savedPosition, freePosition;
+    private Quaternion savedRotation;
+
+    private void EnterFreeCamera()
+    {
+        freeCamera = this;
+        savedScale = Time.timeScale;
+        savedAudioPause = AudioListener.pause;
+        savedLock = lookingAround ? cursorBeforeLook : Cursor.lockState;
+        savedCursorVisible = Cursor.visible;
+        lookingAround = false;
+        savedPosition = transform.localPosition;
+        savedRotation = transform.localRotation;
+        savedNear = cam.nearClipPlane;
+        savedFov = cam.fieldOfView;
+        savedBlur = PeripheralBlur;
+        freePosition = transform.position;
+        freeYaw = transform.eulerAngles.y;
+        freePitch = Mathf.Clamp(Mathf.DeltaAngle(0f, transform.eulerAngles.x), -89f, 89f);
+
+        Time.timeScale = 0f;
+        AudioListener.pause = true;
+        Cursor.lockState = CursorLockMode.Locked;
+        Cursor.visible = false;
+        cam.nearClipPlane = .035f;
+        PeripheralBlur = 0f;
+        if (mirrors) mirrors.Hide();
+        foreach (var canvas in FindObjectsByType<Canvas>(FindObjectsInactive.Exclude))
+        {
+            if (!canvas.isRootCanvas || !canvas.enabled || canvas.renderMode == RenderMode.WorldSpace ||
+                canvas.gameObject.scene != gameObject.scene) continue;
+            hiddenHud.Add(canvas);
+            canvas.enabled = false;
+        }
+    }
+
+    public static void ExitFreeCamera()
+    {
+        if (freeCamera) freeCamera.RestoreDrivingView();
+    }
+
+    private void RestoreDrivingView()
+    {
+        freeCamera = null;
+        Time.timeScale = savedScale;
+        AudioListener.pause = savedAudioPause;
+        Cursor.lockState = savedLock;
+        Cursor.visible = savedCursorVisible;
+        foreach (var canvas in hiddenHud)
+            if (canvas) canvas.enabled = true;
+        hiddenHud.Clear();
+        transform.SetLocalPositionAndRotation(savedPosition, savedRotation);
+        cam.nearClipPlane = savedNear;
+        cam.fieldOfView = savedFov;
+        PeripheralBlur = savedBlur;
+    }
+
+    private void Fly(Gamepad pad)
+    {
+        float dt = Mathf.Min(.05f, Time.unscaledDeltaTime);
+        Vector2 look = (Mouse.current?.delta.ReadValue() ?? Vector2.zero) * .10f;
+        if (pad != null) look += pad.rightStick.ReadValue() * (115f * dt);
+        freeYaw += look.x;
+        freePitch = Mathf.Clamp(freePitch - look.y, -89f, 89f);
+        Vector2 move = pad?.leftStick.ReadValue() ?? Vector2.zero;
+        float lift = pad == null ? 0f : pad.rightTrigger.ReadValue() - pad.leftTrigger.ReadValue();
+        move.x += (Input.GetKey(KeyCode.D) ? 1 : 0) - (Input.GetKey(KeyCode.A) ? 1 : 0);
+        move.y += (Input.GetKey(KeyCode.W) ? 1 : 0) - (Input.GetKey(KeyCode.S) ? 1 : 0);
+        lift += (Input.GetKey(KeyCode.E) ? 1 : 0) - (Input.GetKey(KeyCode.Q) ? 1 : 0);
+        bool fast = Input.GetKey(KeyCode.LeftShift) || pad?.leftStickButton.isPressed == true;
+        Quaternion aim = Quaternion.Euler(freePitch, freeYaw, 0f);
+        Vector3 direction = aim * new Vector3(move.x, 0f, move.y) + Vector3.up * lift;
+        freePosition += Vector3.ClampMagnitude(direction, 1f) * ((fast ? 12f : 5.5f) * dt);
+        transform.SetPositionAndRotation(freePosition, aim);
+    }
+
     private void Update()
     {
+        var pad = Gamepad.current;
+        bool toggle = Input.GetKeyDown(KeyCode.F) || pad?.rightStickButton.wasPressedThisFrame == true;
+        if (freeCamera == this)
+        {
+            if (toggle || pad?.buttonEast.wasPressedThisFrame == true || Input.GetKeyDown(KeyCode.Escape))
+                RestoreDrivingView();
+            else Fly(pad);
+            return;
+        }
+        if (toggle && !freeCamera && Time.timeScale > 0f && cam.isActiveAndEnabled)
+        {
+            EnterFreeCamera();
+            return;
+        }
         if (Time.timeScale == 0f) return;
         UpdateInteriorLook(Time.deltaTime);
         UpdateZoom(Time.deltaTime);
@@ -437,6 +533,7 @@ public class FollowCamera : MonoBehaviour
 
     private void LateUpdate()
     {
+        if (freeCamera == this) return;
         UpdateView(Time.deltaTime);
         if (!mirrors) return;
         if (currentView == View.Interior && cam.isActiveAndEnabled) mirrors.Show(cam);

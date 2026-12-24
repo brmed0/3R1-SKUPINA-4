@@ -22,6 +22,8 @@ public class SettingsMenu : MonoBehaviour
     [SerializeField] TMP_Text resolutionText;
     [SerializeField] Toggle fullscreenToggle;
     [SerializeField] TMP_Text fullscreenText;
+    [SerializeField] Toggle softBodyToggle;
+    [SerializeField] TMP_Text softBodyText;
 
     [Header("Optional")]
     [SerializeField] AudioSource musicSource;   // drag your music AudioSource here when you have one
@@ -29,6 +31,18 @@ public class SettingsMenu : MonoBehaviour
     public const string MasterKey = "MasterVolume";
     public const string MusicKey = "MusicVolume";
     const string FullscreenKey = "Fullscreen";
+    const string SoftBodyKey = "SoftBodyPhysics";
+    public static bool SoftBodyEnabled => PlayerPrefs.GetInt(SoftBodyKey, 0) == 1;
+
+    public static void SetSoftBody(bool enabled)
+    {
+        if (enabled == SoftBodyEnabled) return;
+        PlayerPrefs.SetInt(SoftBodyKey, enabled ? 1 : 0);
+        if (!enabled)
+            foreach (var car in FindObjectsByType<G36Visuals>(FindObjectsInactive.Include))
+                car.RepairPanels();
+    }
+
     const string WidthKey = "ResWidth";
     const string HeightKey = "ResHeight";
     const string DistanceKey = "TextureDistanceIndex";
@@ -142,6 +156,7 @@ public class SettingsMenu : MonoBehaviour
         masterSlider.onValueChanged.AddListener(v => { AudioListener.volume = v; UpdateTexts(); });
         musicSlider.onValueChanged.AddListener(v => { ApplyMusic(v); UpdateTexts(); });
         fullscreenToggle.onValueChanged.AddListener(_ => UpdateTexts());
+        softBodyToggle.onValueChanged.AddListener(_ => UpdateTexts());
     }
 
     // Opening the panel shows the last saved values (unsaved changes are dropped)
@@ -177,6 +192,7 @@ public class SettingsMenu : MonoBehaviour
         qualitySlider.SetValueWithoutNotify(QualityIndex);
         masterSlider.SetValueWithoutNotify(PlayerPrefs.GetFloat(MasterKey, DefaultVolume));
         musicSlider.SetValueWithoutNotify(PlayerPrefs.GetFloat(MusicKey, DefaultVolume));
+        softBodyToggle.SetIsOnWithoutNotify(SoftBodyEnabled);
         fullscreenToggle.SetIsOnWithoutNotify(PlayerPrefs.GetInt(FullscreenKey, Screen.fullScreen ? 1 : 0) == 1);
         resIndex = FindClosest(PlayerPrefs.GetInt(WidthKey, Screen.width), PlayerPrefs.GetInt(HeightKey, Screen.height));
         AudioListener.volume = masterSlider.value;
@@ -198,6 +214,7 @@ public class SettingsMenu : MonoBehaviour
         var r = resolutions[resIndex];
         resolutionText.text = r.x + " x " + r.y;
         fullscreenText.text = fullscreenToggle.isOn ? "ON" : "OFF";
+        softBodyText.text = softBodyToggle.isOn ? "ON" : "OFF";
     }
 
     // < button
@@ -222,6 +239,7 @@ public class SettingsMenu : MonoBehaviour
         masterSlider.value = DefaultVolume;
         musicSlider.value = DefaultVolume;
         fullscreenToggle.isOn = true;
+        softBodyToggle.isOn = false;
         resIndex = FindClosest(Screen.currentResolution.width, Screen.currentResolution.height);
         UpdateTexts();
     }
@@ -233,6 +251,7 @@ public class SettingsMenu : MonoBehaviour
         SetGraphics(Mathf.RoundToInt(distanceSlider.value), Mathf.RoundToInt(qualitySlider.value));
         PlayerPrefs.SetFloat(MasterKey, masterSlider.value);
         PlayerPrefs.SetFloat(MusicKey, musicSlider.value);
+        SetSoftBody(softBodyToggle.isOn);
         PlayerPrefs.SetInt(FullscreenKey, fullscreenToggle.isOn ? 1 : 0);
         PlayerPrefs.SetInt(WidthKey, r.x);
         PlayerPrefs.SetInt(HeightKey, r.y);
