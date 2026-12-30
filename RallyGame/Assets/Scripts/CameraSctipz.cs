@@ -116,6 +116,7 @@ public class FollowCamera : MonoBehaviour
     private void Awake()
     {
         cam = GetComponent<Camera>();
+        BindEnabledVehicle();
 
         if (target == null)
         {
@@ -133,6 +134,21 @@ public class FollowCamera : MonoBehaviour
         SetUpMountCamera(hoodCamera);
         SetUpMountCamera(roofCamera);
         SetUpMountCamera(interiorCamera);
+    }
+
+    private bool BindEnabledVehicle()
+    {
+        if (!target || target.gameObject.activeInHierarchy) return false;
+        var selected = VehicleSceneBinding.Resolve(target.GetComponentInParent<WhellContoll>(true), gameObject.scene);
+        if (!selected || !selected.isActiveAndEnabled) return false;
+        if (mirrors) mirrors.Hide();
+        target = selected.transform;
+        vehicleBody = selected.GetComponent<Rigidbody>();
+        mirrors = target.GetComponentInChildren<G36Mirrors>();
+        SetUpMountCamera(hoodCamera);
+        SetUpMountCamera(roofCamera);
+        SetUpMountCamera(interiorCamera);
+        return true;
     }
 
     private Camera FindSceneCamera(string nameWithoutSpaces)
@@ -169,6 +185,7 @@ public class FollowCamera : MonoBehaviour
 
     private void Start()
     {
+        BindEnabledVehicle();
         SnapToTarget();
         if (windLoop != null)
         {
@@ -534,6 +551,7 @@ public class FollowCamera : MonoBehaviour
     private void LateUpdate()
     {
         if (freeCamera == this) return;
+        if (BindEnabledVehicle()) SnapToTarget();
         UpdateView(Time.deltaTime);
         if (!mirrors) return;
         if (currentView == View.Interior && cam.isActiveAndEnabled) mirrors.Show(cam);

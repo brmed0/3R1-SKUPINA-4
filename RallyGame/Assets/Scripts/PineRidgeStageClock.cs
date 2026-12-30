@@ -43,8 +43,23 @@ public sealed class PineRidgeStageClock : MonoBehaviour
     public float ElapsedSeconds => timer != null ? timer.ElapsedSeconds : 0f;
     public float? BestSeconds { get; private set; }
 
+    private void Awake() => BindEnabledVehicle();
+
+    private void BindEnabledVehicle()
+    {
+        if (car && car.gameObject.activeInHierarchy) return;
+        var selected = VehicleSceneBinding.Resolve(car ? car.GetComponent<WhellContoll>() : null, gameObject.scene);
+        if (selected && selected.isActiveAndEnabled && car != selected.transform)
+        {
+            car = selected.transform;
+            wheels = selected.GetComponentsInChildren<WheelCollider>(true);
+            initialized = false;
+        }
+    }
+
     private void OnEnable()
     {
+        BindEnabledVehicle();
         // Older open scenes may still have the original unbound HUD.
         if (!distanceFill && timer)
         {
@@ -65,6 +80,7 @@ public sealed class PineRidgeStageClock : MonoBehaviour
 
     private void Start()
     {
+        BindEnabledVehicle();
         if (car == null || startLine == null || finishLine == null || timer == null || road == null || wheels == null || wheels.Length != 4)
         {
             enabled = false;
@@ -116,6 +132,7 @@ public sealed class PineRidgeStageClock : MonoBehaviour
 
     public void ResetRun()
     {
+        BindEnabledVehicle();
         if (car == null || timer == null) return;
         initialized = true;
         lastRoadPoint = gridPosition = previousPosition = car.position;

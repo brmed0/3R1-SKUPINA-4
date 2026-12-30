@@ -127,6 +127,8 @@ public class PedalBarsHUD : MonoBehaviour
     {
         Teardown();
 
+        if (Application.isPlaying)
+            telemetry = VehicleSceneBinding.Telemetry(telemetry, gameObject.scene);
         if (Application.isPlaying && telemetry == null)
         {
 #if UNITY_2022_2_OR_NEWER

@@ -35,12 +35,24 @@ public sealed class PineRidgeTestSession : MonoBehaviour
 
     private void Awake()
     {
+        BindEnabledVehicle();
         if (car == null || hub == null || stations == null || wheels == null || wheels.Length != 4)
             enabled = false;
     }
 
+    private void BindEnabledVehicle()
+    {
+        var selected = VehicleSceneBinding.Resolve(car, gameObject.scene);
+        if (selected && selected.isActiveAndEnabled && selected != car)
+        {
+            car = selected;
+            wheels = selected.GetComponentsInChildren<WheelCollider>(true);
+        }
+    }
+
     private void Update()
     {
+        BindEnabledVehicle();
         if (Input.GetKeyDown(KeyCode.F6)) Restart(-1);
         if (Input.GetKeyDown(KeyCode.T)) Restart(station);
         if (!Input.GetKey(KeyCode.LeftShift) && !Input.GetKey(KeyCode.RightShift)) return;

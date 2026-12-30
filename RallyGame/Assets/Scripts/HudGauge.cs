@@ -79,6 +79,7 @@ public class HudGauge : MaskableGraphic
     protected override void Start()
     {
         base.Start();
+        if (Application.isPlaying) telemetry = VehicleSceneBinding.Telemetry(telemetry, gameObject.scene);
 
         RemoveGeneratedTexts();
         BuildTexts();

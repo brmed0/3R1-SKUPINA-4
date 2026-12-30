@@ -32,8 +32,18 @@ public class PaceNoteTrack : MonoBehaviour
     float headClosest = float.MaxValue;
     Vector2 previousPosition;
 
+    void Awake() => BindCar();
+
+    void BindCar()
+    {
+        if (car && car.gameObject.activeInHierarchy) return;
+        var selected = VehicleSceneBinding.Resolve(car ? car.GetComponent<WhellContoll>() : null, gameObject.scene);
+        if (selected) car = selected.transform;
+    }
+
     void Start()
     {
+        BindCar();
         if (hud == null) hud = GetComponent<PaceNoteHUD>();
         if (hud == null)
         {
@@ -53,6 +63,7 @@ public class PaceNoteTrack : MonoBehaviour
     // Call this after repositioning the car at a new point on the stage.
     public void Restart()
     {
+        BindCar();
         if (hud == null || car == null)
             return;
 
@@ -90,6 +101,12 @@ public class PaceNoteTrack : MonoBehaviour
 
     void Update()
     {
+        if (!car || !car.gameObject.activeInHierarchy)
+        {
+            BindCar();
+            if (!car || !car.gameObject.activeInHierarchy) return;
+            Restart();
+        }
         AdvanceNotes(Flat(car.position), Time.deltaTime);
     }
 
