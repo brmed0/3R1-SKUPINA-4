@@ -379,6 +379,7 @@ public class WhellContoll : MonoBehaviour
     private float speedMS, forwardSpeedMS, slipAngle;
     private float steerAngle;
     private G36Visuals g36Visuals;
+    private AuraVehicleVisuals auraVisuals;
     private int groundedCount;
 
     private bool reverseSelected;
@@ -452,6 +453,20 @@ public class WhellContoll : MonoBehaviour
         {
             ApplyFactoryTune();
             FitFactoryGeometry();
+        }
+
+        // Only the separate Aura prefab has this component. The E36 stays unchanged.
+        auraVisuals = GetComponent<AuraVehicleVisuals>();
+        if (auraVisuals)
+        {
+            useAuthoredWheelPivots = true;
+            for (int i = 0; i < wheels.Length; i++)
+            {
+                meshes[i] = auraVisuals.Wheel(i);
+                Vector3 rayTop = meshes[i].position + transform.up * .11f;
+                wheels[i].center = wheels[i].transform.InverseTransformPoint(rayTop);
+                wheels[i].radius = auraVisuals.WheelRadius;
+            }
         }
 
         wheels[0].ConfigureVehicleSubsteps(5f, 12, 15);
@@ -1798,7 +1813,9 @@ public class WhellContoll : MonoBehaviour
             wheels[i].GetWorldPose(out Vector3 pos, out Quaternion rot);
             Quaternion finalRot = rot * meshOffset[i];
             meshes[i].SetPositionAndRotation(pos - finalRot * meshCenterOffset[i], finalRot);
-            if (g36Visuals)
+            if (auraVisuals)
+                auraVisuals.SetBrake(i, pos, wheels[i].transform.rotation, wheels[i].steerAngle);
+            else if (g36Visuals)
                 g36Visuals.SetCaliper(i, pos, wheels[i].transform.rotation, wheels[i].steerAngle);
         }
         if (g36Visuals)
